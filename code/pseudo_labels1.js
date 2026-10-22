@@ -131,7 +131,8 @@ var S2_TAIL_DIAG = true;
 //   用法：同一事件在两种口径下各跑一次，比较 `s2_cover_valid_frac` / `high_flood_share` / 面积——
 //        若换成 SCL 后 High 面积塌掉，说明标签是"逐景 max"把残云当水撑起来的。
 //   注意：L1C 无 SCL → 走 L1C 的事件自动退回 QA60（Console 会写明）。
-var S2_CLOUD_MASK = 'QA60';
+//   【改动46】(2026-10-22) 现值改为 'SCL_AND_QA60'：Summary13 已按此档全量重跑，代码须与最新数据口径一致。
+var S2_CLOUD_MASK = 'SCL_AND_QA60';
 
 // ---- 时区 ----
 // 文档里的事件时间是北京时间，GEE 的 filterDate 按 UTC 处理，这里统一换算。
