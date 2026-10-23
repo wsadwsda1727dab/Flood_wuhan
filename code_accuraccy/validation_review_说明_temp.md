@@ -38,16 +38,16 @@
 | 开头注释 | 与 `validation_points.js` 的 8 处差异 | 【第二阶段】【改动34】【改动37】【改动38】【改动39】【改动40】【改动41】【改动44】【改动48】 |
 | 0 节 | 研究区（`wuhan` 资产） | 复用 |
 | 1 节 | 全局参数：判识阈值、抽样参数、窗口参数、去偏/云掩膜/诊断开关 | 复用 + 【改动34】4 个新阈值；【改动38】删质控三阈值与 `SUMMARY_SELECTORS`；【改动39】删 `S2_TAIL_DIAG`；【改动46】云掩膜切 `SCL_AND_QA60` |
-| 2 节 | 事件表 `EVENTS`（20 条 = 18 场暴雨 + 2 场对照）、`RUN_EVENT_NAMES`、`VALIDATION_EVENT_NAMES` | 复用 + 【改动34】tune/valid 留出；【改动44】`RUN_EVENT_NAMES` 换成 `2016_0630` + `2023_0719` |
+| 2 节 | 事件表 `EVENTS`（20 条 = 18 场暴雨 + 2 场对照）、`RUN_EVENT_NAMES`、`VALIDATION_EVENT_NAMES` | 复用 + 【改动34】tune/valid 留出；【改动44】`RUN_EVENT_NAMES` 换成 `2016_0630` + `2023_0719`；【改动50】改为 `2020_0705` + `2021_0823` + `2023_0618` |
 | 3 节 | 时间窗口工具函数（北京时 → UTC、事件前/后窗口推导） | 复用 |
 | 4 节 | `buildEvent(ev)`：单场事件的 SAR + 光学标签与证据（4.1–4.16） | 复用 + 【改动34】4.10b；**【改动37】4.13 训练样本链已移除**；**【改动38】4.12、4.14、4.15 汇总链已移除**；**【改动39】4.5b 尾段诊断已移除**；【改动48】4.9 `ndvi` 改 median |
 | 5 节 | 逐时段执行 `RUN_EVENT_NAMES` 过滤 + `EVENTS_TO_RUN.map(buildEvent)` | 复用 + 【改动37】去掉 `allSamples` 合并与 3 条样本 print；【改动38】去掉 `summaryFC` 与汇总 print |
 | 6 节 | 旧的「显示」块（伪标签图层）——**已移除**，避免暴露答案 | 【第二阶段】 |
-| 7 节 | 导出开关——【改动37】删 `EXPORT_ALL` / `EXPORT_PER_EVENT`；【改动38】删 `EXPORT_SUMMARY`；**【改动48】整块停用（连判读台一起）**，改为 7.4 固定点重采导出 | 【第二阶段】+【改动37】+【改动38】+【改动48】 |
+| 7 节 | 导出开关——【改动37】删 `EXPORT_ALL` / `EXPORT_PER_EVENT`；【改动38】删 `EXPORT_SUMMARY`；**【改动48】整块停用（连判读台一起）**，改为 7.4 固定点重采导出（【改动50】按批次区分导出名） | 【第二阶段】+【改动37】+【改动38】+【改动48】+【改动50】 |
 | 第二部分 7.1 | 判读点表：按六层分层抽样（【改动35】抽样尺度与统计尺度分离；【改动40】`dropNulls: false`；【改动41】尺度由 10 m 改 30 m；【改动44】新增第 5 层 `missed_optical`）——**【改动48】整块注释停用** | 【改动34】重写 +【改动35】+【改动40】+【改动41】+【改动44】+【改动48】 |
 | 第二部分 7.2 | 判读状态与图层管理（证据图层、点图层、高亮）——**【改动48】整块注释停用** | 【第二阶段】+【改动48】 |
 | 第二部分 7.3 | 判读面板与按钮——**【改动48】整块注释停用** | 【第二阶段】+【改动34】增补显示+【改动48】 |
-| 第二部分 7.4 | **【改动48】新增**：固定点重采（700 点内嵌坐标，按事件分组 `sampleRegions`，导出 `Wuhan_validation_recollect`） | 【改动48】 |
+| 第二部分 7.4 | **【改动48】新增、【改动50】扩为双批次**：固定点重采（两批内嵌坐标——`RECOLLECT_POINTS` 700 点 / `RECOLLECT_POINTS_202123` 385 点，由 `RECOLLECT_SET` 切换；按事件分组 `sampleRegions`，导出 `Wuhan_validation_recollect` / `Wuhan_validation_recollect_202123`），并带批次自检 | 【改动48】+【改动50】 |
 | 第二部分 7.3 之后 | 记录 `record()`、撤销、`leanRecords()`、导出 CSV/底表（源码里没有独立小节标题）——**随 7.3 一并停用** | 【第二阶段】+【改动34】导出列+【改动48】 |
 
 ### `buildEvent` 内部（4 节）分步
@@ -181,9 +181,11 @@ Wuhan_2025_0607  最新年度
 | `Wuhan_2016_0630` | `valid` | 面积最大（77.02 km²）、S2 有效覆盖仅 0.231（光学最弱）、本次新增面积占总新增 26.6% → SAR 信号可与光学隔离，最利于检验第 5 层与四条 S1 阈值 |
 | `Wuhan_2023_0719` | `valid` | 面积最小（2.80 km²）、per100 最低（1.72）、S2 覆盖 1.00（光学最好）→ 用于判「低面积是真漏检还是正确剔除」 |
 
-**第 2 轮那三场不再引用**：`2020_0705`（tune 140 点）、`2023_0618`（tune 120 点）已用于调参，`2021_0823`（valid 125 点）已被【改动42】的留一事件三折消耗，三者都不再是独立样本。**`Wuhan_2021_0823` 是否从 `VALIDATION_EVENT_NAMES` 移出待定**：留着不影响新两场的 `split`，只是它那 125 个旧点的标号仍是 `valid`。
+> **2026-10-23 更新（【改动50】）**：`RUN_EVENT_NAMES` 已改为**第 2 轮那三场**（`Wuhan_2020_0705` / `Wuhan_2021_0823` / `Wuhan_2023_0618`），用于把旧口径下已判读的 **385 点**在现值口径（SCL_AND_QA60 + `VH_pre = −23` + `NDVI` 取 median）下重取像元值。上表两场的 700 点批次**保留未删**，由 `RECOLLECT_SET` 切回 `'2307'` 仍可重跑。上一段「第 2 轮那三场不再引用」的结论仅对**重新抽点**成立，对**固定点重采**不成立——重采不引入新样本，只是换口径取数。详见 3.14 节。
 
 扩跑时把 `RUN_EVENT_NAMES` 改回 `null`（全量 18 场），或写成 `var RUN_EVENT_NAMES = tuneEventNames();`（只跑调参集）；`VALIDATION_EVENT_NAMES` 名单不用改，未参与判读的事件不会出现在判读台里。
+
+**2026-10-23（【改动50】）**：`RUN_EVENT_NAMES` 现为三场（`2020_0705` / `2021_0823` / `2023_0618`），按现行 `VALIDATION_EVENT_NAMES` 重算 `split` 的结果与第 2 轮旧表**完全一致**（`2021_0823` → `valid`，另两场 → `tune`），故 385 点的 `split` 列不需要写死、由 `eventSplit(r.name)` 自动得出且与旧 CSV 逐行相同。修改后本节上表的「只跑两场」描述已过期，仅作【改动44】的历史记录保留。
 
 ### 3.6 【改动37】移除训练样本点链（本文件只留判读）
 
@@ -446,6 +448,70 @@ var missedByOptical = sarFlood01.and(s2Valid).and(opticalFlood.not())
 
 **未在 GEE 实跑**（AI 无法执行 GEE 脚本）。
 
+### 3.14 【改动50】接进第 2 轮三场 385 点：批次开关 + 双向自检（2026-10-23）
+
+**触发**：上一轮 700 点（`2016_0630` + `2023_0719`）跑完，分层结论已出（层 3/4 误删率 16.8% / 18.6%、层 5 真洪率 68.4%）。现在要把第 2 轮那三场（`2020_0705` / `2021_0823` / `2023_0618`）的 **385 个已判读点**也在现值口径下重取一遍，让两批点在**同一口径**下可比。用户明确要求：**不删 700 点**，两批并存、用开关切换。
+
+**为什么必须重新取数而不是直接用旧 CSV**：385 点是在 `S2_CLOUD_MASK = 'QA60'` + `VH_PRE_NONWATER_TH = −20` 下抽的，两处都已变（【改动46】切 SCL、【改动42】标定 −23），且 `ndvi` 已由 max 改 median（【改动48】）。旧 CSV 里的 `NDVI` / `MNDWI` / `stratum` / `new_label` / `conf_*` 全是另一套口径，不能与 700 点那批并列。
+
+**改动清单**（`code_accuraccy/validation_review_temp.js`，2784 → 3261 行）
+
+| # | 位置 | 动作 |
+| --- | --- | --- |
+| 1 | `:501-505` | `RUN_EVENT_NAMES` 由两场改成三场：`Wuhan_2020_0705` / `Wuhan_2021_0823` / `Wuhan_2023_0618`，并加 8 行【改动50】注释 |
+| 2 | `:2023` | 原 `RECOLLECT_POINTS`（700 条，`2016_0630` + `2023_0719`）**原样保留不改名** |
+| 3 | `:2732-3118` | 新增 `RECOLLECT_POINTS_202123`（385 条，`2020_0705` 140 / `2021_0823` 125 / `2023_0618` 120），由脚本从 `csvdata/validation_points/Wuhan_validation_reference202123.csv` 生成 |
+| 4 | `:3120-3123` | 新增批次开关 `var RECOLLECT_SET = '202123';` 与 `var recoPoints = (RECOLLECT_SET === '202123') ? RECOLLECT_POINTS_202123 : RECOLLECT_POINTS;` |
+| 5 | `:3127`、`:3243`、`:3259` | 7.4 块内三处 `RECOLLECT_POINTS` → `recoPoints`（分组遍历、"输入点数 vs 命中点数" print、"已提交导出" print） |
+| 6 | `:3177-3237` | 新增**批次自检**（双向断言，见下） |
+| 7 | `:3251` | `description` 按批次区分：`'202123'` → `Wuhan_validation_recollect_202123`；`'2307'` → `Wuhan_validation_recollect`（不覆盖上一轮导出） |
+| 8 | `:3138`、`:3258` | 两处 print 标注批次号与点数 |
+
+**批次自检（本轮重点，防"配三场实际只跑两场"）**
+
+机制上有六种会静默少场，其中三种不报错（详见 3.15 表）。自检块把它们一次压平：
+
+1. `results.length` **不等于**实际跑到的场数 —— `buildEvent` 对无 S1 的时段返回 `{name, skipped:true}` 而非抛错，`EVENTS_TO_RUN.map` 的数组长度照样是 3。故自检先筛 `r && !r.skipped && r.reviewImage` 得 `ranOk`，再筛出被丢弃的 `droppedEvents` 逐个打名。
+2. 双向求差集：`wantEvents`（`RUN_EVENT_NAMES`）\ `haveEvents`（点表 `event_id` 集合）= `missingInResult`（点表里缺，这些场会静默少采）；反向 = `extraInResult`（点表里有、`RUN_EVENT_NAMES` 里没有，这些点不会被采）。`RUN_EVENT_NAMES = null`（全量模式）时反向检查无意义，置空。
+3. 逐场点数与总数：`matched`（真正送进 `sampleRegions` 的点数）必须等于 `recoPoints.length`。
+4. 四条全过才打印「批次自检通过」，否则打印 `⚠` 并逐条列出「该查什么」。
+
+**为什么需要它**：`RUN_EVENT_NAMES` 在 `:501`、点表在 `:2732`，相距 2200 行，只改一处就会出现"配置三场、实际只跑两场"（或反之），而 `:3136` 的 `byEvent[r.name] || []` 与 `:3140` 的 `if (pts.length === 0) { return; }` 都会把它变成**静默跳过**。自检块本身在 `:3177-3244`。
+
+**未改动**：`unmask(-1)`（`:3157`，【改动49】，本轮仍必需——385 点里 240 点旧 `new_label = −1`，去掉会整层丢光）、`sampleRegions` 参数（仍不传 `dropNulls`）、`REVIEW_SELECTORS`（仍 27 列）、`REVIEW_SAMPLE_SCALE`（30）、`S2_CLOUD_MASK`（`'SCL_AND_QA60'`）、`ndvi` 的 median 口径、`REVIEW_STRATA` / `REVIEW_POINTS_PER_STRATUM` / `STRATUM_NAMES`、`buildEvent` 全部逻辑、判读台注释状态（7.1 / 7.2 / 7.3 仍整块停用）。
+
+**验收**（本轮）
+
+| 检查 | 期望 | 不符含义 |
+| --- | --- | --- |
+| 批次自检 | 打印「通过」，`385 / 385`，`ranOk = 3` | 不通过 → 按 `⚠` 后面逐条排查 |
+| 逐场待重采点 | `2020_0705` 140 / `2021_0823` 125 / `2023_0618` 120 | 有 0 → 事件名对不上；有缺 → `EVENTS` 里找不到 |
+| 导出行数 | **385** | 少于 385 → 漏了 `unmask(-1)`，或某场没跑到 |
+| `point_id` 集合 | 与 `Wuhan_validation_reference202123.csv` 全等 | 有缺 → 事件分组错 |
+| **11 个纯 S1 列逐点全同** | 全等 | 有差 → 网格原点偏移，`NDVI` / `MNDWI` 不可信 |
+| 层漂移矩阵 | 统计输出 | 旧层 3 的 120 点预计 51% 会改判（`preLooksWater` 按 −23 重算） |
+
+**跨事件重复坐标（分析时必须注意）**：385 点里有 **16 组**跨事件重复坐标（同事件内 0 组），如 `Wuhan_2020_0705_7` = `Wuhan_2021_0823_4` = `Wuhan_2023_0618_1` —— 三场 ROI 重叠且 30 m 网格对齐所致。唯一坐标 368/385。分析时**按 `event_id` 分组，不能按坐标去重**，否则会误删 17 个点。
+
+**切回第 3 轮 700 点**：把 `RECOLLECT_SET` 改成 `'2307'`，同时把 `RUN_EVENT_NAMES` 改回 `['Wuhan_2016_0630','Wuhan_2023_0719']`——两处必须同步，否则批次自检会报 `⚠` 并指出差集。
+
+**静态校验**：`node --check code_accuraccy/validation_review_temp.js` 通过；文件 LF、无 BOM；两个点表实测 700 / 385 条，`RECOLLECT_POINTS_202123` 的 `point_id` 顺序、坐标、`event_id` 与源 CSV 逐行全等（不一致 0）。
+
+**未在 GEE 实跑**（AI 无法执行 GEE 脚本）。
+
+### 3.15 六种「配三场实际只跑两场」的机制（排查清单）
+
+| # | 机制 | 代码位置 | 是否报错 | 现象 |
+| --- | --- | --- | --- | --- |
+| 1 | `RUN_EVENT_NAMES` 名与 `EVENTS` 不匹配 | `:501` / 过滤逻辑 | 不报错，静默少场 | console 少一组 `── 事件名 ──` |
+| 2 | 某场无 S1 被跳过 | `buildEvent` 返回 `{name, skipped:true}` | 只打 ⚠ | 「⚠ …跳过该时段」 |
+| 3 | 点表 `event_id` 与 `r.name` 不匹配 | `:3136` `byEvent[r.name] \|\| []`、`:3140` `if (pts.length === 0) return;` | 不报错 | 该场「待重采点 0」静默跳过 |
+| 4 | `buildEvent` 某场抛错 | `EVENTS_TO_RUN.map(buildEvent)` | 会（非业务错） | 后面场次全不跑 |
+| 5 | `r.reviewImage` 缺失 | `:3135` `!r.reviewImage` 直接 return | 不报错 | 静默少一场 |
+| 6 | 导出只一次、不逐场 | 单次 `Export.table.toDrive` | — | 空集合也会成功导出空 CSV |
+
+`Summary13` 实测三场数据面均正常（`s1_pre_count = 8` / `s1_post_count = 6` / `s1_valid_cover = 1.0`；`2020_0705` s2_count 32 / s2_cover 0.840 / 77.193 km²；`2021_0823` 46 / 0.984 / 3.470 km²；`2023_0618` 34 / 0.664 / 4.766 km²；三场 `s2_qc_flag = OK`、`s2_source = S2_SR_HARMONIZED(L2A)`）→ 机制 2 / 5 本轮不会触发，自检用于兜住 1 / 3。
+
 ---
 
 ## 4. 参数总表
@@ -487,7 +553,9 @@ var missedByOptical = sarFlood01.and(s2Valid).and(opticalFlood.not())
 | `SAMPLE_SEED` | 20260927 | 抽样随机种子；【改动37】起只用于判读点抽样（7.1） |
 | `dropNulls`（`stratifiedSample` 调用参数） | `false` | **【改动40】必须显式传 `false`**：`reviewImage` 的 `label` 波段在 `knownArea` 外无值，而第 3/4 层按构造就在 `knownArea` 外；用默认的 `dropNulls: true` 会把这两层整层丢掉（实测 140 → 60） |
 | `POINTS_PER_CLASS` | — | **【改动37】已删除**（原为训练样本每类上限 200） |
-| `RUN_EVENT_NAMES` | 两场（`2016_0630` / `2023_0719`，【改动44】） | 本轮只跑这两场，判读点上限 2 × 360 = 720（六层配额 20/20/20/100/100/100，【改动45】定稿；`2023_0719` 层 2 为空，实际 360 / 340）；`null` = 全量 18 场，也可用 `tuneEventNames()` 只跑调参集 |
+| `RUN_EVENT_NAMES` | 三场（`2020_0705` / `2021_0823` / `2023_0618`，【改动50】） | 本轮是**固定点重采**，不是重新抽点，判读点由 `RECOLLECT_SET` 决定（当前 `'202123'` → 385 点），配额表本轮不生效。上一轮两场（`2016_0630` / `2023_0719`，700 点）保留，切 `RECOLLECT_SET = '2307'` 可重跑；`null` = 全量 18 场 |
+| `RECOLLECT_SET` | `'202123'` | 【改动50】批次开关：`'202123'` = 三场 385 点（`RECOLLECT_POINTS_202123`）；`'2307'` = 两场 700 点（`RECOLLECT_POINTS`）。切换时必须与 `RUN_EVENT_NAMES` 同步改，否则 7.4 的批次自检报 `⚠` |
+| `RECOLLECT_MODE` | `true` | 【改动48】重采模式总开关；设为 `false` 且恢复注释块即为完整判读台 |
 | `VIEW_EVENT_NAME` | `Wuhan_2020_0705` | 第一阶段遗留参数，本脚本只声明、未使用（判读台按 `REVIEW_EVENTS` 渲染事件） |
 
 ### 4.4 判读台配置
@@ -586,6 +654,10 @@ var missedByOptical = sarFlood01.and(s2Valid).and(opticalFlood.not())
 | 注意 | **【改动48】旧 700 点的分层可能已错位** | 那 700 点是在 `S2_CLOUD_MASK = 'QA60'` 下抽的，对应主脚本 `Summary12` 口径；`Summary13`（`SCL_AND_QA60`）下 `stratum` 边界已移动。`reference` / `confidence` 仍有效，但层归属与 `pseudo_label` 不要直接沿用——用重采导出里的新 `stratum` 做层漂移矩阵后再决定 |
 | ~~必须~~ → **【改动49】已修** | **重采必须 `unmask(-1)`，否则 3/4/5 层整层丢失** | 首次重采只回来 **98/700**（`2016_0630` 60、`2023_0719` 38），新 `stratum` 只有 0/1/2。保留 ⟺ 新 `knownArea` 为真；`label` / `stratum` 的掩膜让 `sampleRegions` 直接不返回掩膜外的点。修法 `r.reviewImage.unmask(-1).sampleRegions({...})`（见 3.13 与【改动49】）。**重跑后应返回 700 点**，若仍不足 700，先查事件分组与 `RECOLLECT_POINTS` 条数 |
 | 注意 | **【改动49】已通过的不变量** | 98 个可比点上，11 个纯 S1 列（`VV_pre` / `VH_pre` / `VV_post_c` / `VH_post_c` / `VV` / `VH` / `VV_diff` / `VH_diff` / `VV_ratio` / `DEM` / `slope`）逐点全等 → 30 m 网格原点与原 CSV 一致，`sampleRegions` 取到的确实是同一像元。这一条是 NDVI / MNDWI 可信的前提，补 700 点后须重做一遍 |
+| 必须 | **【改动50】本轮导出 385 行，须逐条核对** | 期望返回 **385** 行（`2020_0705` 140 / `2021_0823` 125 / `2023_0618` 120），`point_id` 集合与 `Wuhan_validation_reference202123.csv` 全等，11 个纯 S1 列逐点全等。少于 385 先看批次自检的 `⚠`，再看是否漏了 `unmask(-1)`（385 点里 240 点旧 `new_label = −1`，去掉会整层丢光） |
+| 必须 | **【改动50】切批次时必须两处同步** | `RECOLLECT_SET`（`:3122`）与 `RUN_EVENT_NAMES`（`:501`）必须指向同一批事件，否则批次自检报 `⚠`。两处相距 2200 行，只改一处不会报错、只会静默少场——这是本轮加自检的直接原因（六种成因见 3.15） |
+| 注意 | **【改动50】385 点含 16 组跨事件重复坐标** | 三场 ROI 重叠且 30 m 网格对齐所致（同事件内 0 组），如 `Wuhan_2020_0705_7` = `Wuhan_2021_0823_4` = `Wuhan_2023_0618_1`；唯一坐标 368/385。分析时必须按 `event_id` 分组，**不能按坐标去重**，否则会误删 17 个点 |
+| 注意 | **【改动50】两批点不可跨口径混算** | 700 点批与 385 点批都是各自口径下的重采结果，`NDVI` 均为 median、掩膜均为 SCL，口径一致；但 `reference` / `confidence` 来自不同轮判读，且 `2021_0823` 的 125 点已被【改动42】留一事件三折消耗，不再构成独立验证 |
 
 ---
 
@@ -609,3 +681,4 @@ var missedByOptical = sarFlood01.and(s2Valid).and(opticalFlood.not())
 | 2026-10-21 | 【改动46】`S2_CLOUD_MASK` 由 `'QA60'` 切到 `'SCL_AND_QA60'`（`validation_review.js:174`），与主脚本 `code/pseudo_labels1.js:135` 对齐。此前主脚本已改、本文件仍停在 QA60，判读台的标签与分层口径落后主脚本一个版本。该变量经 `mndwi → opticalFlood → highFlood01 → stratum` 影响分层，故切换后**旧 700 点的 `stratum` / `stratum_name` / `pseudo_label` / `new_label` / `old_sar_flood` 可能错位**，`reference` / `confidence` 仍有效。本文档 2 节结构表、4.2 节同步更新。**未在 GEE 实跑**，仅 `node --check` 通过 |
 | 2026-10-22 | 【改动48】本文件进入「重采模式」：①`ndvi` 由 `s2Idx`（共用 `S2_INDEX_STAT = 'max'`）改为 `s2IdxCol.select('NDVI').median()`，`mndwi` 口径与四阈值不动——NDVI 全程不参与 `label` / `stratum` / `conf_*`，故对标签零影响；②7.1 建点、7.2 图层管理、7.3 判读面板与末尾启动调用**整块逐行加 `// ` 注释停用**；③文件末尾新增 7.4 固定点重采块：内嵌 700 条 `[point_id, longitude, latitude, event_id]`（取自 `Wuhan_validation_reference1606_2307.csv`），按事件分组各用自己的 `reviewImage` 跑 `sampleRegions`（`scale: 30`、`geometries: true`、`tileScale: 4`、不显式传 `projection`；`sampleRegions` 无 `dropNulls` 参数，见【改动49】），导出 `Wuhan_validation_recollect`（27 列，不追加 `reference` / `confidence`）。**为什么不用 seed 重现**：`S2_CLOUD_MASK` 切换后 `stratum` 的像元集合整体改变（主脚本 Summary12→13 实测 `high_flood_share` 18/18 场全变、面积 14/18 场变），同 seed 必然抽出另一批点。**验收强不变量**：11 个纯 S1 列（`VV_pre` / `VH_pre` / `VV_post_c` / `VH_post_c` / `VV` / `VH` / `VV_diff` / `VH_diff` / `VV_ratio` / `DEM` / `slope`）逐点与旧 CSV 全等，否则网格原点偏移、`NDVI` / `MNDWI` 均不可信。文件 1975 → 2776 行。本文档标题行、1 节、2 节结构表、3.13 节（新增）、4.2 节与 8 节同步更新。**未在 GEE 实跑**，仅 `node --check` 通过 |
 | 2026-10-22 | 【改动49】修复固定点重采把第 3/4/5 层整层丢掉：首次重采只回来 **98/700** 点（`2016_0630` 360→60、`2023_0719` 340→38），新 `stratum` 只有 0/1/2。实测保留的 98 点 `new_label` 全为 0 或 1、无一为 −1；丢掉的 602 点中 596 个旧 `new_label = −1`、6 个在新口径下也变成 −1 —— **保留 ⟺ 新 `knownArea` 为真**。根因：`reviewImage` 的 `label` 带掩膜 = `knownArea`、`stratum` 带掩膜 = `samplable`，而 `Image.sampleRegions` 在影像于该点位整体被掩膜时**不返回该点**（与 `dropNulls` 无关，该函数根本没有这个参数，4.13 节第 1 条已记）。修法：`r.reviewImage.unmask(-1).sampleRegions({...})`，`unmask(-1)` 的语义恰好对齐（"不在 `knownArea`" = `new_label` 的 −1，"不在任何一层" = `stratum` 的 −1），其余波段本来就 `unmask(0)` / 无掩膜，填 −1 不改取值。同时订正 3.13 节把 `dropNulls: false` 当作重采必要条件的写法（此前误从 `stratifiedSample` 照搬）。**11 个纯 S1 列的验收已通过**：98 个可比点逐点全等，网格与原 CSV 一致。本文档 3.13 节与本节同步更新。**未在 GEE 实跑**，仅 `node --check` 通过 |
+| 2026-10-23 | 【改动50】接进第 2 轮三场 385 点：①`RUN_EVENT_NAMES` 由两场（`2016_0630` + `2023_0719`）改为三场（`2020_0705` / `2021_0823` / `2023_0618`）；②新增 `RECOLLECT_POINTS_202123`（385 条，由脚本从 `Wuhan_validation_reference202123.csv` 生成，`point_id` / 坐标 / `event_id` 与源 CSV 逐行全等），原 `RECOLLECT_POINTS`（700 条）**原样保留不删**；③新增批次开关 `RECOLLECT_SET`（`'202123'` / `'2307'`）与 `recoPoints`，7.4 块内三处引用改走它；④导出名按批次区分，`'202123'` → `Wuhan_validation_recollect_202123`，不覆盖上一轮；⑤新增**批次自检**（双向差集 + `ranOk` 过滤 + `matched` 总数），专治「配三场实际只跑两场」——该故障有三种成因（事件名不匹配、点表 `event_id` 对不上、`reviewImage` 缺失）都**不报错**，只会静默跳过，`results.length` 也识别不出（`skipped` 场次仍占数组位）。文件 2784 → 3261 行。本文档 3.5 节、3.14 / 3.15 节（新增）、4.3 节与本节同步更新。**未在 GEE 实跑**，仅 `node --check` 通过 |
