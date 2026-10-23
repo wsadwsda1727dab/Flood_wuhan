@@ -166,7 +166,10 @@ var DIAG = false;
 //         现在只能看主脚本 code/pseudo_labels1.js 的 Summary 表或本文件 DIAG 诊断输出。）
 //        若换成 SCL 后 High 面积塌掉，说明标签是"逐景 max"把残云当水撑起来的。
 //   注意：L1C 无 SCL → 走 L1C 的事件自动退回 QA60（Console 会写明）。
-var S2_CLOUD_MASK = 'QA60';
+//  【改动47】(2026-10-22) 切到 'SCL_AND_QA60'，与主脚本对齐：
+//    主脚本 code/pseudo_labels1.js:135 已在【改动46】改为 SCL_AND_QA60 并据此产出
+//    Summary13，本文件仍停在 QA60，判读台的标签 / 分层口径落后主脚本一个版本。
+var S2_CLOUD_MASK = 'SCL_AND_QA60';
 
 // ---- 时区 ----
 // 文档里的事件时间是北京时间，GEE 的 filterDate 按 UTC 处理，这里统一换算。
