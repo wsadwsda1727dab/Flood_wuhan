@@ -1,6 +1,6 @@
 # `validation_review.js` 说明文档
 
-> 对应版本：2026-10-22（含【改动34】Sentinel-1 预/后向散射约束 + 分层抽样、【改动35】判读点抽样尺度与统计尺度分离、【改动37】移除训练样本点链、【改动38】移除汇总表链、【改动39】移除 S2 后窗越界尾段诊断、【改动40】判读点抽样 `dropNulls: false` 修复第 3/4 层被整层剔除、【改动41】判读点抽样尺度由 10 m 改为 30 m、【改动42】`VH_PRE_NONWATER_TH` 由 −20 dB 标定为 −23 dB、【改动44】新增第 5 层「漏检候选」并把判读事件换成 `2016_0630` + `2023_0719`、【改动45】配额定稿为 20/20/20/100/100/100、【改动46】`S2_CLOUD_MASK` 切到 `SCL_AND_QA60`、【改动48】判读台整块停用、改为用已有 700 点固定坐标重采 NDVI / MNDWI，且 NDVI 统计量由 max 改为 median）
+> 对应版本：2026-10-22（含【改动34】Sentinel-1 预/后向散射约束 + 分层抽样、【改动35】判读点抽样尺度与统计尺度分离、【改动37】移除训练样本点链、【改动38】移除汇总表链、【改动39】移除 S2 后窗越界尾段诊断、【改动40】判读点抽样 `dropNulls: false` 修复第 3/4 层被整层剔除、【改动41】判读点抽样尺度由 10 m 改为 30 m、【改动42】`VH_PRE_NONWATER_TH` 由 −20 dB 标定为 −23 dB、【改动44】新增第 5 层「漏检候选」并把判读事件换成 `2016_0630` + `2023_0719`、【改动45】配额定稿为 20/20/20/100/100/100、【改动46】`S2_CLOUD_MASK` 切到 `SCL_AND_QA60`、【改动48】判读台整块停用、改为用已有 700 点固定坐标重采 NDVI / MNDWI，且 NDVI 统计量由 max 改为 median、【改动57】标签内核与 `validation_review_v1.js` 同步（NDVI 植被分支 + 负类绝对量级路径 + 两处负类阈值））
 > **本版为临时分支**：`code_accuraccy/validation_review.js` 当前处于「重采模式」，判读台（7.1 建点 / 7.2 图层 / 7.3 面板）整块被注释停用，文件末尾改为固定点重采导出。恢复判读台只需删掉注释块行首的 `// `，见 3.13 节。
 > 同目录相关文件：`validation_points.js`（第一阶段，导出样本点 CSV）、`阈值合理性与精度评价流程.md`（整体链路与原则）
 > 精度核算：原本地脚本 `validation_accuracy_report.py` 已于 2026-10-20 删除，改为读判读 CSV 现算，口径见 `csvdata/validation_points/判读结果分析与阈值评价_20261019.md`。
@@ -40,7 +40,7 @@
 | 1 节 | 全局参数：判识阈值、抽样参数、窗口参数、去偏/云掩膜/诊断开关 | 复用 + 【改动34】4 个新阈值；【改动38】删质控三阈值与 `SUMMARY_SELECTORS`；【改动39】删 `S2_TAIL_DIAG`；【改动46】云掩膜切 `SCL_AND_QA60` |
 | 2 节 | 事件表 `EVENTS`（20 条 = 18 场暴雨 + 2 场对照）、`RUN_EVENT_NAMES`、`VALIDATION_EVENT_NAMES` | 复用 + 【改动34】tune/valid 留出；【改动44】`RUN_EVENT_NAMES` 换成 `2016_0630` + `2023_0719`；【改动50】改为 `2020_0705` + `2021_0823` + `2023_0618` |
 | 3 节 | 时间窗口工具函数（北京时 → UTC、事件前/后窗口推导） | 复用 |
-| 4 节 | `buildEvent(ev)`：单场事件的 SAR + 光学标签与证据（4.1–4.16） | 复用 + 【改动34】4.10b；**【改动37】4.13 训练样本链已移除**；**【改动38】4.12、4.14、4.15 汇总链已移除**；**【改动39】4.5b 尾段诊断已移除**；【改动48】4.9 `ndvi` 改 median |
+| 4 节 | `buildEvent(ev)`：单场事件的 SAR + 光学标签与证据（4.1–4.16） | 复用 + 【改动34】4.10b；**【改动37】4.13 训练样本链已移除**；**【改动38】4.12、4.14、4.15 汇总链已移除**；**【改动39】4.5b 尾段诊断已移除**；【改动48】4.9 `ndvi` 改 median；**【改动57】4.5 增植被光学分支、4.7 High Flood 光学项放宽、4.9 负类改绝对量级路径** |
 | 5 节 | 逐时段执行 `RUN_EVENT_NAMES` 过滤 + `EVENTS_TO_RUN.map(buildEvent)` | 复用 + 【改动37】去掉 `allSamples` 合并与 3 条样本 print；【改动38】去掉 `summaryFC` 与汇总 print |
 | 6 节 | 旧的「显示」块（伪标签图层）——**已移除**，避免暴露答案 | 【第二阶段】 |
 | 7 节 | 导出开关——【改动37】删 `EXPORT_ALL` / `EXPORT_PER_EVENT`；【改动38】删 `EXPORT_SUMMARY`；**【改动48】整块停用（连判读台一起）**，改为 7.4 固定点重采导出（【改动50】按批次区分导出名） | 【第二阶段】+【改动37】+【改动38】+【改动48】+【改动50】 |
@@ -56,9 +56,9 @@
 | --- | --- |
 | 4.1 / 4.2 / 4.3 | S1 前/后时相收集、S2 光学（L2A 优先、可被事件表强制 `s2Source`）、数据可用性检查 |
 | 4.4 | SAR 时相合成与变化量：`VV_pre` / `VH_pre` / `vv_post_c` / `vh_post_c`、`vv_diff`、`vh_diff`、`VV_ratio`、`s1Valid`、逐景去偏 |
-| 4.5 / 4.5b | 光学证据（逐景算指数后取 `max`）；**4.5b【改动39】已移除**（原为 S2 后窗越界尾段诊断） |
+| 4.5 / 4.5b | 光学证据（逐景算指数后取 `max`）；**4.5b【改动39】已移除**（原为 S2 后窗越界尾段诊断）；**【改动57】4.5 新增 `opticalFloodVeg` 植被光学分支，High Flood 的光学项由 `opticalFlood` 放宽为 `opticalFloodUsed = opticalFlood ∨ opticalFloodVeg`** |
 | 4.6 | DEM / 坡度 / JRC 永久水体 |
-| 4.7 / 4.9 | 洪涝类（High / Medium Flood）与非洪涝类（High / Medium Non-Flood） |
+| 4.7 / 4.9 | 洪涝类（High / Medium Flood）与非洪涝类（High / Medium Non-Flood）；**4.9 的非洪涝类【改动57】由 `sarStable01 + opticalNonWater` 整体换为「`pathPreWater ∨ pathPostNotWater` 两条绝对量级路径 + 与路径配对的光学项」，见 3.16 节** |
 | 4.8 | SAR 稳定区（相对全 ROI 差值中位数 ± 容差） |
 | 4.10 | 最终 `label` 与 `conf_flood` / `conf_nonflood`（含正负冲突保护） |
 | **4.10b** | **【改动34】判读分层带 `stratum` + 新旧标签 `new_label` / `old_label` / `old_sar_flood`**；**【改动35】分层像元直方图的计数尺度改用 `REVIEW_SAMPLE_SCALE`**（【改动41】该常量为 30 m） |
@@ -98,6 +98,11 @@ vv_diff < -4.0  ∧  vh_diff < -3.5          ← 原规则（相对下降）
 
 **注意**：这 4 个值原本是 IW GRD 的**参考初值**；标定它们正是这个判读台这一轮的任务。**【改动42】已标定其中一条**（`VH_PRE_NONWATER_TH` −20 → −23 dB，依据 351 个判读有效点、留一事件三折全正），其余三条仍未标定，见 `csvdata/validation_points/判读结果分析与阈值评价_20261019.md` 第 7.5 节。
 
+> **【改动57】起这 4 个常量的角色变了**：常量值一个没动，但**非洪涝类（4.9）不再用 `STABLE_TOLERANCE` 的「相对稳定」，改为引用其中两条常量做绝对量级判定**——
+> `pathPreWater` = `vv_pre < VV_PRE_NONWATER_TH(-15) ∧ vh_pre < VH_POST_WATER_TH(-22)`，
+> `pathPostNotWater` = `vv_post_c > VV_POST_WATER_TH(-16) ∧ vh_post_c > VH_PRE_NONWATER_TH(-23)`。
+> 每条路径各修一条轴、交叉组不动，所以同一个常量在正类与负类里扮演"相反方向"的角色（正类要高于/低于它才算陆地/水体，负类反之）。取「或」，任一条成立即判非洪涝。逐条依据与两处阈值的取向见 3.16 节。
+
 ### 3.2 新增 4.10b：分层带与新旧两套标签
 
 `stratum`（判读抽样与分组统计的依据）：
@@ -109,7 +114,7 @@ vv_diff < -4.0  ∧  vh_diff < -3.5          ← 原规则（相对下降）
 | 2   | `medium_flood` | Medium Flood（判洪 + 窗口内无 S2，`conf_flood = 1`）   |
 | 3   | `cut_prewater` | **版本差异层**：约束前判洪、约束后不判洪，原因是事件前已是水（未过 `pre` 条件） |
 | 4   | `cut_postweak` | **版本差异层**：同上，原因是事件前非水、事件后不够暗（未过 `post` 条件）    |
-| 5   | `missed_optical` | **【改动44】漏检候选层**：SAR 六条全过、非永久水、坡度合格，但窗口内有 S2 且光学判为非水（`MNDWI ≤ MNDWI_THRESHOLD`）；最终 `label = −1`（掩膜未定） |
+| 5   | `missed_optical` | **【改动44】漏检候选层**：SAR 六条全过、非永久水、坡度合格，但窗口内有 S2 且光学判为非水（`MNDWI ≤ MNDWI_THRESHOLD`）；最终 `label = −1`（掩膜未定）。**【改动57】起判据里的「光学判非水」改为 `¬opticalFloodUsed`（既非 `MNDWI > 0.2`、也未触发植被分支），与 High Flood 的光学项同源** |
 
 差异层按**最终标签**定义（旧规则 `label = 1` 且新规则 `label ≠ 1`），也就是 Summary10 比 Summary11 多出、随后被删掉的那些像元；候选层面被删但本来就不进标签的像元（永久水体、坡度不合格）不在其中，不需要判读。
 
@@ -128,6 +133,8 @@ vv_diff < -4.0  ∧  vh_diff < -3.5          ← 原规则（相对下降）
 | `old_sar_flood` | 旧 SAR 候选（只看 `vv_diff` / `vh_diff` 两项） | 1 / 0 |
 
 `old_label` 的推导依据：改动34 没有改动非洪涝那套条件（`sarStable` / `s2Valid` / `opticalNonWater` / `nonPermanentWater` / 坡度），所以**非旧洪涝像元在新旧两版的判定完全相同**，于是 `old_label = new_label`，仅在"旧规则判洪"处强制为 1。这样导出的 CSV 直接就能做「前后 2×2」对比，不需要跑第二遍脚本。
+
+> **【改动57】后的补充**：上面那句「改动34 没动非洪涝那套条件」已过时——本轮把负类整体换成了绝对量级路径，`sarStable01` / `opticalNonWater` 都不再参与标签。但**推导结论仍成立**：`new_label` 与 `old_label` 共用同一套新负类（`negSarCore ∧ highNonFloodOptical`），差别只在 `oldFloodUsed` 处 `where(oldFloodUsed, 1)`，所以 `old_label = new_label` 的等式没有被破坏。**另有刻意保留**：`oldHighFlood01` / `oldSarFlood01` 及其派生的 `droppedByNewThr`（层 3/4）**仍用严格 `opticalFlood`，不含植被分支**——它们是"改动34 口径"的对照基线，并入植被分支会让层 3/4 不再是纯阈值效应（见代码 `:1192-1196` 注释）。
 
 ### 3.3 判读点改成分层抽样（7.1 节重写；【改动44】起六层）
 
@@ -512,6 +519,56 @@ var missedByOptical = sarFlood01.and(s2Valid).and(opticalFlood.not())
 
 `Summary13` 实测三场数据面均正常（`s1_pre_count = 8` / `s1_post_count = 6` / `s1_valid_cover = 1.0`；`2020_0705` s2_count 32 / s2_cover 0.840 / 77.193 km²；`2021_0823` 46 / 0.984 / 3.470 km²；`2023_0618` 34 / 0.664 / 4.766 km²；三场 `s2_qc_flag = OK`、`s2_source = S2_SR_HARMONIZED(L2A)`）→ 机制 2 / 5 本轮不会触发，自检用于兜住 1 / 3。
 
+### 3.16 【改动57】标签内核与 `validation_review_v1.js` 同步（2026-10-24）
+
+**触发**：`validation_review_v1.js` 经【改动51】–【改动56】改造后，标签内核已与 `validation_review_temp.js` 不同源——v1 有 NDVI 植被分支、负类走绝对量级路径，temp 还停在改动34 的「`sarStable01` + `opticalNonWater`」。两份文件同跑同一批点会给出两套 `label` / `stratum`，385 点重采结果无法与 v1 并列。本轮**只同步标签内核**，不动其余部分（判读台、重采块、导出列、事件名单、抽样尺度一律未改）。
+
+**改动清单**（`code_accuraccy/validation_review_temp.js`，3261 → 3330 行；与 v1 同值同义）
+
+| # | 位置（改后行号） | 动作 |
+| --- | --- | --- |
+| 1 | `:63-71` | 新增常量 `NDVI_VEG_FLOOD_TH = 0.3` 及 9 行动机注释（与 v1 `:71` 同值同义）。依据：两批 700 + 385 判读点里，层 5 的 NDVI 分箱真洪率在 0.3 处跳变（`[0.2,0.3)` 17.4% → `[0.3,0.4)` 44.4%），门槛提到 0.4 / 0.5 后增益饱和 |
+| 2 | `:984-996` | **删 `opticalNonWater`**（原 `mndwi.lt(0).unmask(0).and(s2Valid)`）；新增 `opticalFloodVeg = mndwi.lte(MNDWI_THRESHOLD).and(ndvi.gte(NDVI_VEG_FLOOD_TH)).unmask(0).and(s2Valid)` 与 `opticalFloodUsed = opticalFlood.or(opticalFloodVeg)` |
+| 3 | `:1019-1020` | `highConfidenceFlood` 的光学项由 `.and(opticalFlood)` 改为 `.and(opticalFloodUsed)` |
+| 4 | `:1085-1120` | 负类整段重写：`pathPreWater` / `pathPostNotWater` / `negSarCore` / `mndwiW` / `highNonFloodOptical` / `highConfidenceNonFlood` / `mediumConfidenceNonFlood`；删掉三条冗余的 `.not()`（`sarFlood01.not()` / `highFlood01.not()` / `mediumFlood01.not()`） |
+| 5 | `:1227` | `missedByOptical` 的判据由 `opticalFlood.not()` 改为 `opticalFloodUsed.not()` |
+| 6 | `:1192-1196` | 新增「旧规则基线仍用严格 `opticalFlood`」的保留说明注释 |
+| 7 | `:1243-1247` | `old_label` 推导注释同步（`sarStable` / `opticalNonWater` 已不参与负类） |
+
+**新的负类判据**（4.9，与 v1 `:1080-1117` 逐条对应）
+
+```
+pathPreWater     = vv_pre     < VV_PRE_NONWATER_TH(-15) ∧ vh_pre     < VH_POST_WATER_TH(-22)
+pathPostNotWater = vv_post_c  > VV_POST_WATER_TH(-16)   ∧ vh_post_c  > VH_PRE_NONWATER_TH(-23)
+negSarCore       = (pathPreWater ∨ pathPostNotWater) ∧ s1Valid
+
+highNonFloodOptical = pathPreWater.and(mndwi > 0.2) ∨ pathPostNotWater.and(mndwi < 0)   ← 与路径配对
+HighConfidenceNonFlood   = negSarCore ∧ highNonFloodOptical ∧ nonPermanentWater
+MediumConfidenceNonFlood = negSarCore ∧ s2Valid.not()      ∧ nonPermanentWater          ← 不看光学
+```
+
+三条设计取舍：
+
+- **为什么把 `sarStable01` 换掉**：`|vv_diff − 全场中位| < 1.5 dB` 筛的是"这一景没采到洪峰"，不是"没被淹"——S1 重访 12 天、洪水持续 2–5 天，两者只是相关不是因果。改后负类问的是"是否属于洪涝定义的反面"（事件前已是水 ∨ 事件后未到水体量级），与"变化"维度彻底解耦。
+- **为什么光学项要与路径配对**：`opticalNonWater = mndwi < 0` 并列取「且」会让"事件前是水"这条路径永远无法生效（真水面 MNDWI 通常 > 0），High 列只剩 Medium 一条路径能走。
+- **为什么删三条 `.not()`**：`pathPreWater` 要 `vv_pre < −15`、`sarFlood` 要 `vv_pre > −15`，`pathPostNotWater` 要 `vv_post_c > −16`、`sarFlood` 要 `vv_post_c < −16`，两侧以同一常量严格互补；且 `highFlood01` / `mediumFlood01` 都是 `sarFlood01` 的子集。最终兜底仍在 `anyFlood01.not()`（`:1129`、`:1131`）与 `floodUsed.not()`（`:1139`）。**注意：若日后单独调 `VV_PRE_NONWATER_TH` 或 `VV_POST_WATER_TH`，这层互斥构造会被破坏，届时必须依赖 `:1129` 的兜底。**
+
+**两处负类阈值的取向**（【改动56】在 v1 落地、本轮在 temp 同步）
+
+| 路径 | 轴 | 值 | 性质 |
+| --- | --- | --- | --- |
+| `pathPreWater` | VV | −16 → **−15** | **补死区**：正类"事件前非水"要 `vv_pre > −15`，原负类要 `< −16`，`[−16, −15]` 宽 1 dB 两类都不认领。对齐后严格互补。离线复算（两批 CSV 代入）新增 34 点、零真洪零丢失 |
+| `pathPostNotWater` | VH | −22 → **−23** | **放宽覆盖面**：post 侧 VV 本已以 −16 精确互补、无死区；VH 侧改成 −23 后 `vh_post_c ∈ (−23, −22]` 也满足"事件后非水"，负类在 VH 轴扩大 1 dB。离线复算 +16 点，含 3 个真洪 |
+| 交叉组 | pre 的 VH、post 的 VV | 不动 | 两处调整各修一条轴；交叉改会同时动到另一条路径的语义 |
+
+> 上述"新增 34 点 / +16 点含 3 真洪"是**CSV 离线复算**（把两批判读点的 S1 列直接代入阈值），不是 GEE 实跑结果；且只统计旧层 3/4 子集。合计进层 0 由 192 点升至 242 点（42.3% → 53.3%），真值构成 洪 3 / 非洪 235 / 不定 4。详见 `code_accuraccy/validation_review_v1_说明.md:173`（第 5 节）与 `:308`（第 11 节已知限制）。
+
+**未改动**：`S2_CLOUD_MASK`（`'SCL_AND_QA60'`，`:183`）、`S2_INDEX_STAT`（`'max'`，`:137`）、`mndwi` 口径（`:971`，仍走 `s2Idx`）、`ndvi` 口径（`:970`，`s2IdxCol...median()`，【改动48】）、四个阈值常量值（`:58-61`）、`STABLE_TOLERANCE`（仍声明，改后只服务 `sarStable01` 诊断）、`REVIEW_STRATA` / `REVIEW_POINTS_PER_STRATUM` / `STRATUM_NAMES` / `REVIEW_SELECTORS`、`RUN_EVENT_NAMES`（`:510-514`，三场）、`RECOLLECT_SET` / `RECOLLECT_POINTS` / `RECOLLECT_POINTS_202123`、7.1–7.4 全部代码、导出列 27 列。
+
+**静态校验**：`node --check code_accuraccy/validation_review_temp.js` 通过（SYNTAX_OK）；文件 LF、无 BOM；`grep` 确认 `opticalNonWater` 只在 `:994-996` 的删除说明注释里出现（另 `:1093` 注释里提到旧写法），`sarStable01` 只在 `:1058`（定义）与 `:1400`（`return` 字典的 `sarStable:` 键，悬空但无害）出现。
+
+**未在 GEE 实跑**（AI 无法执行 GEE 脚本）。**后果**：层 0/3/4/5 的像元集合整体改变，3.12 / 3.14 节的实测分层数字（六层像元数、真洪率、层漂移矩阵）全部是改动57 之前的口径，须重跑 385 点后才能引用。
+
 ---
 
 ## 4. 参数总表
@@ -525,6 +582,7 @@ var missedByOptical = sarFlood01.and(s2Valid).and(opticalFlood.not())
 | `VV_PRE_NONWATER_TH` / `VH_PRE_NONWATER_TH` | −15 / **−23** dB | 【改动34】事件前非水；`VH` 由 −20 改 −23 见【改动42】 |
 | `VV_POST_WATER_TH` / `VH_POST_WATER_TH` | −16 / −22 dB | 【改动34】事件后为水 |
 | `MNDWI_THRESHOLD` | 0.2 | 光学水体阈值 |
+| `NDVI_VEG_FLOOD_TH` | 0.3 | **【改动57】新增**。植被覆盖区淹没的光学辅助阈值：`MNDWI ≤ 0.2 ∧ NDVI ≥ 0.3` 判为「光学像水」（`opticalFloodVeg`），与 `opticalFlood`（`MNDWI > 0.2`）取或成 `opticalFloodUsed`，配合 `sarFlood01` 才判 High Flood。与 `code_accuraccy/validation_review_v1.js:71` 同值同义，见 3.16 节 |
 | `SLOPE_LIMIT` | 5° | 低坡度阈值 |
 | `STABLE_TOLERANCE` | 1.5 dB | SAR 稳定区容差 |
 | `PERMANENT_WATER_TH` | 90 % | JRC occurrence 永久水体阈值 |
@@ -658,6 +716,9 @@ var missedByOptical = sarFlood01.and(s2Valid).and(opticalFlood.not())
 | 必须 | **【改动50】切批次时必须两处同步** | `RECOLLECT_SET`（`:3122`）与 `RUN_EVENT_NAMES`（`:501`）必须指向同一批事件，否则批次自检报 `⚠`。两处相距 2200 行，只改一处不会报错、只会静默少场——这是本轮加自检的直接原因（六种成因见 3.15） |
 | 注意 | **【改动50】385 点含 16 组跨事件重复坐标** | 三场 ROI 重叠且 30 m 网格对齐所致（同事件内 0 组），如 `Wuhan_2020_0705_7` = `Wuhan_2021_0823_4` = `Wuhan_2023_0618_1`；唯一坐标 368/385。分析时必须按 `event_id` 分组，**不能按坐标去重**，否则会误删 17 个点 |
 | 注意 | **【改动50】两批点不可跨口径混算** | 700 点批与 385 点批都是各自口径下的重采结果，`NDVI` 均为 median、掩膜均为 SCL，口径一致；但 `reference` / `confidence` 来自不同轮判读，且 `2021_0823` 的 125 点已被【改动42】留一事件三折消耗，不再构成独立验证 |
+| 必须 | **【改动57】层 0/3/4/5 的像元集合整体改变，3.12 / 3.14 实测数字全部作废** | 负类由 `sarStable01 + opticalNonWater` 换成 `negSarCore ∧ highNonFloodOptical`，High Flood 的光学项放宽到 `opticalFloodUsed`，`missedByOptical` 改判 `¬opticalFloodUsed`。3.12 / 3.14 节的六层像元数、真洪率、层漂移矩阵都是改动57 之前的口径，须重跑 385 点后才能引用。重采拿到的新 `stratum` / `pseudo_label` 与旧 CSV 同名列**不可混算** |
+| 注意 | **【改动57】灰带含不可判别样本，`conf_nonflood = 2` 的纯度被稀释** | `vv_pre = −5 → 事件中峰值 −17 → 事件后合成 −10` 这类退水形态会被新负类固化为"非洪涝"且无法回捞：S1 重访 12 天、洪水持续 2–5 天，后窗合成只取「事件结束后最早一景 S1 + 8 天」（`:600`），洪峰能否被采到基本靠运气，`|变化|` 筛出的其实是"这一景没采到峰值"而非"没被淹"。当前 `postNotWater` 路径仍给 `conf_nonflood = 2`，与「SAR 稳定 + MNDWI 非水」双证据同档，统计时会稀释后者纯度。是否把灰带降为 1、只保留双证据在 `conf = 2`，待定 |
+| 注意 | **【改动57】删掉三条冗余 `.not()` 后，互斥靠常量互补** | 正负类在 `VV_PRE_NONWATER_TH`（pre 侧一 `< −15` 一 `> −15`）与 `VV_POST_WATER_TH`（post 侧一 `> −16` 一 `< −16`）上严格互补，且 `highFlood01` / `mediumFlood01` 都是 `sarFlood01` 的子集。**日后单独调这两个常量会破坏互斥构造**，届时靠 `anyFlood01.not()`（`:1129`、`:1131`）与 `floodUsed.not()`（`:1139`）兜底，标签仍不会出现 1/0 冲突 |
 
 ---
 
@@ -682,3 +743,4 @@ var missedByOptical = sarFlood01.and(s2Valid).and(opticalFlood.not())
 | 2026-10-22 | 【改动48】本文件进入「重采模式」：①`ndvi` 由 `s2Idx`（共用 `S2_INDEX_STAT = 'max'`）改为 `s2IdxCol.select('NDVI').median()`，`mndwi` 口径与四阈值不动——NDVI 全程不参与 `label` / `stratum` / `conf_*`，故对标签零影响；②7.1 建点、7.2 图层管理、7.3 判读面板与末尾启动调用**整块逐行加 `// ` 注释停用**；③文件末尾新增 7.4 固定点重采块：内嵌 700 条 `[point_id, longitude, latitude, event_id]`（取自 `Wuhan_validation_reference1606_2307.csv`），按事件分组各用自己的 `reviewImage` 跑 `sampleRegions`（`scale: 30`、`geometries: true`、`tileScale: 4`、不显式传 `projection`；`sampleRegions` 无 `dropNulls` 参数，见【改动49】），导出 `Wuhan_validation_recollect`（27 列，不追加 `reference` / `confidence`）。**为什么不用 seed 重现**：`S2_CLOUD_MASK` 切换后 `stratum` 的像元集合整体改变（主脚本 Summary12→13 实测 `high_flood_share` 18/18 场全变、面积 14/18 场变），同 seed 必然抽出另一批点。**验收强不变量**：11 个纯 S1 列（`VV_pre` / `VH_pre` / `VV_post_c` / `VH_post_c` / `VV` / `VH` / `VV_diff` / `VH_diff` / `VV_ratio` / `DEM` / `slope`）逐点与旧 CSV 全等，否则网格原点偏移、`NDVI` / `MNDWI` 均不可信。文件 1975 → 2776 行。本文档标题行、1 节、2 节结构表、3.13 节（新增）、4.2 节与 8 节同步更新。**未在 GEE 实跑**，仅 `node --check` 通过 |
 | 2026-10-22 | 【改动49】修复固定点重采把第 3/4/5 层整层丢掉：首次重采只回来 **98/700** 点（`2016_0630` 360→60、`2023_0719` 340→38），新 `stratum` 只有 0/1/2。实测保留的 98 点 `new_label` 全为 0 或 1、无一为 −1；丢掉的 602 点中 596 个旧 `new_label = −1`、6 个在新口径下也变成 −1 —— **保留 ⟺ 新 `knownArea` 为真**。根因：`reviewImage` 的 `label` 带掩膜 = `knownArea`、`stratum` 带掩膜 = `samplable`，而 `Image.sampleRegions` 在影像于该点位整体被掩膜时**不返回该点**（与 `dropNulls` 无关，该函数根本没有这个参数，4.13 节第 1 条已记）。修法：`r.reviewImage.unmask(-1).sampleRegions({...})`，`unmask(-1)` 的语义恰好对齐（"不在 `knownArea`" = `new_label` 的 −1，"不在任何一层" = `stratum` 的 −1），其余波段本来就 `unmask(0)` / 无掩膜，填 −1 不改取值。同时订正 3.13 节把 `dropNulls: false` 当作重采必要条件的写法（此前误从 `stratifiedSample` 照搬）。**11 个纯 S1 列的验收已通过**：98 个可比点逐点全等，网格与原 CSV 一致。本文档 3.13 节与本节同步更新。**未在 GEE 实跑**，仅 `node --check` 通过 |
 | 2026-10-23 | 【改动50】接进第 2 轮三场 385 点：①`RUN_EVENT_NAMES` 由两场（`2016_0630` + `2023_0719`）改为三场（`2020_0705` / `2021_0823` / `2023_0618`）；②新增 `RECOLLECT_POINTS_202123`（385 条，由脚本从 `Wuhan_validation_reference202123.csv` 生成，`point_id` / 坐标 / `event_id` 与源 CSV 逐行全等），原 `RECOLLECT_POINTS`（700 条）**原样保留不删**；③新增批次开关 `RECOLLECT_SET`（`'202123'` / `'2307'`）与 `recoPoints`，7.4 块内三处引用改走它；④导出名按批次区分，`'202123'` → `Wuhan_validation_recollect_202123`，不覆盖上一轮；⑤新增**批次自检**（双向差集 + `ranOk` 过滤 + `matched` 总数），专治「配三场实际只跑两场」——该故障有三种成因（事件名不匹配、点表 `event_id` 对不上、`reviewImage` 缺失）都**不报错**，只会静默跳过，`results.length` 也识别不出（`skipped` 场次仍占数组位）。文件 2784 → 3261 行。本文档 3.5 节、3.14 / 3.15 节（新增）、4.3 节与本节同步更新。**未在 GEE 实跑**，仅 `node --check` 通过 |
+| 2026-10-24 | 【改动57】标签内核与 `validation_review_v1.js` 同步（3261 → 3330 行，`node --check` 通过，**未在 GEE 实跑**）：①`:63-71` 新增 `NDVI_VEG_FLOOD_TH = 0.3`；②`:984-996` 删 `opticalNonWater`、新增 `opticalFloodVeg` 与 `opticalFloodUsed = opticalFlood ∨ opticalFloodVeg`；③`:1019-1020` High Flood 的光学项改 `.and(opticalFloodUsed)`；④`:1085-1120` 负类整段重写为 `negSarCore = pathPreWater ∨ pathPostNotWater`（两条绝对量级路径）+ 与路径配对的光学项 `highNonFloodOptical`，删掉三条冗余 `.not()`；⑤`:1227` `missedByOptical` 改判 `opticalFloodUsed.not()`；⑥`:1192-1196` 新增「旧规则基线仍用严格 `opticalFlood`」的保留说明。两处负类阈值按 5.1 表落地：`pathPreWater` 的 VV 由 −16 引 `VV_PRE_NONWATER_TH`(−15) 补死区、`pathPostNotWater` 的 VH 由 −22 引 `VH_PRE_NONWATER_TH`(−23) 放宽覆盖面，交叉组不动。**常量值一个未改**。同时 3.16 节（新增）、2 节结构表、3.1 / 3.2 节、4.1 节与第 8 节同步更新。**后果**：层 0/3/4/5 的像元集合整体改变，3.12 / 3.14 的分层实测数字须重跑 |

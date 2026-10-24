@@ -982,8 +982,9 @@ function buildEvent(ev) {
     .unmask(0).and(s2Valid)
     .rename('Optical_Flood_Veg');
   var opticalFloodUsed = opticalFlood.or(opticalFloodVeg);
-  var opticalNonWater = mndwi.lt(0).unmask(0).and(s2Valid)
-    .rename('Optical_NonWater');
+  // 【改动54】原 opticalNonWater（`mndwi < 0 ∧ s2Valid`，与两条负类并列取"且"）已删除：
+  //   负类光学改为与 SAR 路径配对（见 4.9），旧写法会让"事件前是水"路径在 High 列
+  //   永远无法生效（真水面 MNDWI 通常 > 0）。
 
   // 口径提醒：逐景取 max 之后 MNDWI 整体上移，"非水体"（MNDWI < 0）这一条件更难满足，
   //   负样本（尤其 High Non-Flood）会明显减少——那些"窗口内出现过水体信号"的像元会退出训练集，
@@ -1023,6 +1024,10 @@ function buildEvent(ev) {
 
   // ----------------------------------------------------------
   // 4.8 SAR 稳定区（相对全 ROI 差值中位数 ± tolerance）
+  //   【改动54】负类不再依赖本区，vvMedian / vhMedian / sarStable01 只保留诊断用途
+  //   （`return` 里的 sarStable 键、以及在面板外自查"稳定像元占比"时仍可用）。
+  //   语义注意：|vv_diff − 中位| < 1.5 筛的是"这一景没采到洪峰"，与"没被淹"只是相关
+  //   不是因果（S1 重访 12 天、洪水持续 2–5 天），不能当作非洪涝判据。
   // ----------------------------------------------------------
   var vvMedian = ee.Number(
     vv_diff.updateMask(s1Valid).reduceRegion({
@@ -1051,22 +1056,64 @@ function buildEvent(ev) {
 
   // ----------------------------------------------------------
   // 4.9 伪标签：High / Medium Non-Flood（与洪水类互斥）
+  //   【改动54】负类判据由「SAR 相对稳定（sarStable01）」改为两条互不约束的
+  //   **绝对量级**路径，取「或」：
+  //     pathPreWater     = 事件前已在 VV/VH 水体量级（本来就不是"新增洪涝"）
+  //     pathPostNotWater = 事件后在 VV/VH 非水体量级（没到水体量级就不是洪涝）
+  //   理由：|vv_diff − 中位| < 1.5 筛的是"这一景没采到洪峰"，不是"没被淹"，
+  //   与洪涝与否只是相关不是因果；按它判负类会把变化很大但都不成水的像元
+  //   （如 vv_pre=−5 → vv_post=−10、vv_pre=−18 → vv_post=−22）排除在负类外，
+  //   覆盖面过窄。
+  //   阈值（【改动56】起）：两条路径各修一条轴，交叉不动。
+  //     pathPreWater     VV 用 VV_PRE_NONWATER_TH(-15)、VH 仍用 VH_POST_WATER_TH(-22)
+  //     pathPostNotWater VV 仍用 VV_POST_WATER_TH(-16)、VH 用 VH_PRE_NONWATER_TH(-23)
+  //   ①pre 侧 VV −16 → −15 是**补死区**：正类"事件前非水"要 vv_pre > -15，原负类要
+  //     vv_pre < -16，[−16,−15] 宽 1 dB 两类都不认领；对齐后两类在该轴严格互补。
+  //   ②post 侧 VH −22 → −23 是**放宽覆盖面、不是补死区**：post 侧 VV 以 −16 精确互补
+  //     本无死区，VH 侧原也以 −22 精确互补；改成 −23 后 VH_post_c ∈ (−23,−22] 的像元
+  //     也满足"事件后非水"，负类在 VH 轴扩大 1 dB，代价是夹带少量真淹没。
+  //   ③交叉组（pre 的 VH、post 的 VV）不动：两处调整各修一条轴，交叉改会同时动到
+  //     另一条路径的语义。
+  //   口径：pre 侧用 raw（vv_pre 无去偏版本，去偏只作用于 post 侧，见 :870-871），
+  //   post 侧用 vv_post_c / vh_post_c（与正类 sarFlood01 同源）。
   // ----------------------------------------------------------
-  var highConfidenceNonFlood = sarStable01
-    .and(s2Valid)
-    .and(opticalNonWater)
+  var pathPreWater = vv_pre.lt(VV_PRE_NONWATER_TH)
+    .and(vh_pre.lt(VH_POST_WATER_TH));
+  var pathPostNotWater = vv_post_c.gt(VV_POST_WATER_TH)
+    .and(vh_post_c.gt(VH_PRE_NONWATER_TH));
+
+  // 负类 SAR 核：两条路径取或，且必须有 S1 观测（绝对量级判定离不开 SAR）。
+  var negSarCore = pathPreWater.or(pathPostNotWater).unmask(0).and(s1Valid);
+
+  // High Non-Flood 的光学项与 SAR 路径配对（取代原 opticalNonWater 并列取"且"）：
+  //   pathPreWater     → 光学也判水（MNDWI > 0.2）："事件前就是水面"两套传感器一致；
+  //   pathPostNotWater → 光学也判干（MNDWI < 0）："事件后未成水"两套传感器一致。
+  //   mndwi 只在 s2Valid 内有意义，故先 updateMask(s2Valid) 再判，
+  //   最后统一 unmask(0).and(s2Valid)：无 S2 处直接判否，交给 Medium 列承载。
+  var mndwiW = mndwi.updateMask(s2Valid);
+  var highNonFloodOptical = pathPreWater.and(mndwiW.gt(MNDWI_THRESHOLD))
+    .or(pathPostNotWater.and(mndwiW.lt(0)))
+    .unmask(0).and(s2Valid);
+
+  // 【改动55】本列不再重复写 .and(s2Valid)：该约束已由 highNonFloodOptical 末尾的
+  //   .and(s2Valid)（上两行）承载，即 5.1 表「光学」行的「窗口内有 S2」。
+  // 与正类互斥由构造保证，故删除原来三条 .not()：
+  //   pathPreWater    要 vv_pre  < VV_PRE_NONWATER_TH(-15)，sarFlood01 要 vv_pre  > -15 → 互斥
+  //                   （【改动56】把负类门槛对齐到 −15 后，两侧仍以同一常量严格互补）；
+  //   pathPostNotWater 要 vv_post_c > -16，                 sarFlood01 要 vv_post_c < -16 → 互斥；
+  //   而 highFlood01 / mediumFlood01 都由 sarFlood01 再加条件得到（⊂ sarFlood01）。
+  //   调阈值后的最终兜底仍在下面的 anyFlood01.not()。
+  var highConfidenceNonFlood = negSarCore
+    .and(highNonFloodOptical)
     .and(nonPermanentWater)
-    .and(sarFlood01.not())
-    .and(highFlood01.not())
-    .and(mediumFlood01.not())
     .rename('HighConfidenceNonFlood');
 
-  var mediumConfidenceNonFlood = sarStable01
+  // Medium Non-Flood 不含任何光学项（它的定义就是"窗口内无 S2"）。
+  // 【改动55】删除原三条 .not()（sarFlood01 / highFlood01 / mediumFlood01），理由同 High 列：
+  //   与正类互斥由 negSarCore 的构造保证，最终兜底在下面的 anyFlood01.not()。
+  var mediumConfidenceNonFlood = negSarCore
     .and(s2Valid.not())
     .and(nonPermanentWater)
-    .and(sarFlood01.not())
-    .and(highFlood01.not())
-    .and(mediumFlood01.not())
     .rename('MediumConfidenceNonFlood');
 
   if (NONFLOOD_REQUIRE_LOWSLOPE) {
@@ -1129,11 +1176,16 @@ function buildEvent(ev) {
   //   旧对照本身失去参照意义；留着它只会让分层既依赖旧版本、又与新规则混在一张表里。
   //   删掉后，原先落在 3/4 层的像元不再进任何一层（它们正是没过六条阈值的那批）：
   //     进不了 1/2 —— 恰恰是 pre/post 四条绝对阈值没过；
-  //     进不了 0   —— nonFloodUsed 要 sarStable01，它们的 |vv_diff − 中位| 远超 1.5 dB；
+  //     进不了 0   ——（【改动51】口径）nonFloodUsed 要 sarStable01，它们的 |vv_diff − 中位| 远超 1.5 dB；
   //     进不了 3   —— 第 3 层要 sarFlood01 成立。
   //   所以它们**退出判读样本**，这才是"新规则把它们挡在外面"的直接体现，不是被归到某层。
   //   实测（两批已判读点）：退出 306/606（700 批）与 148/337（385 批），可抽样点
   //   700 → 300、385 → 189。
+  //
+  //   【改动54】上述「进不了 0」一条**已失效**：负类不再要求 sarStable01，改由
+  //   「事件前是水 ∨ 事件后非水」两条绝对量级路径判定，这批像元中满足任一负类路径的
+  //   会重新进入层 0。因此 306 / 148 与 300 / 189 都只代表**改动54 落地之前**的四层口径，
+  //   落地后须在 GEE 重跑后才能再引用。
   // ----------------------------------------------------------
   var missedByOptical = sarFlood01.and(s2Valid).and(opticalFloodUsed.not())
     .and(nonPermanentWater).and(lowSlope).unmask(0);
