@@ -950,7 +950,15 @@ function buildEvent(ev) {
   //   于是 S2_INDEX_STAT='median' 的对照会同时改动"口径"和"覆盖"两个变量，无法归因。
   //   恒取 max 之后：无论统计量切到哪一档，s2_valid_px 与 Medium 两类都与 'max' 档完全一致。
   var s2Valid = s2IdxCol.select('S2_Valid').max().unmask(0).gt(0).rename('S2_Valid');
-  var ndvi = s2Idx.select('NDVI').rename('NDVI');
+  // 【改动53】NDVI 与 MNDWI 解耦：NDVI 改取窗口内逐景中位（median），
+  //   MNDWI 仍走上面的 s2Idx（S2_INDEX_STAT = 'max'），否则会连带改
+  //   opticalFlood -> label / stratum，违反「除 NDVI 外口径不动」。
+  //   与【改动48】同一口径（code_accuraccy/validation_review_temp.js:961），
+  //   使判读台的 NDVI 与两批固定点重采 CSV 的 NDVI 列可比。
+  //   【与【改动48】的差异】temp 里 NDVI 不参与判定，本文件【改动51】起
+  //   opticalFloodVeg = mndwi <= MNDWI_THRESHOLD ∧ ndvi >= NDVI_VEG_FLOOD_TH
+  //   直接吃 ndvi，故此改动会改变 High Flood → label / stratum，须重跑比对。
+  var ndvi = s2IdxCol.select('NDVI').median().clip(roi).rename('NDVI');
   var mndwi = s2Idx.select('MNDWI').rename('MNDWI');
 
   // ----------------------------------------------------------
@@ -1763,8 +1771,6 @@ function updateCurrent(zoom) {
     + fmtNum(p.longitude, 5) + ', ' + fmtNum(p.latitude, 5));
 
   var lines = [
-    // 【改动34】抽样分层（导航用；真正的伪标签在本行之后的"自查模式"里才显示）
-    '抽样层: ' + (stratumName(p.stratum) || 'NA') + '（stratum=' + p.stratum + '）',
     // 4 个新阈值的直接输入：事件前是否已是水、事件后是否到水体量级
     'S1 事件前 VV_pre: ' + fmtNum(p.VV_pre) + ' dB   VH_pre: ' + fmtNum(p.VH_pre) + ' dB'
       + '　（非水要求 > ' + VV_PRE_NONWATER_TH + ' / ' + VH_PRE_NONWATER_TH + '）',
@@ -1778,6 +1784,12 @@ function updateCurrent(zoom) {
     'DEM: ' + fmtNum(p.DEM, 1) + ' m   坡度: ' + fmtNum(p.slope, 2) + ' 度'
   ];
   if (!REVIEW_HIDE_PSEUDO) {
+    // 【改动52】抽样分层移到自查模式内：层号本身就是伪标签（1=high_flood / 2=medium_flood /
+    //   3=missed_optical），盲判时写在面板首行等于把答案给判读员看。原在 lines 数组首行、
+    //   不受任何开关控制，与已受 REVIEW_HIDE_PSEUDO 控制的分层图层口径分叉。
+    //   用 unshift 保持"分段在前"的渲染顺序，自查模式下与改动前逐行一致。
+    lines.unshift('抽样层: ' + (stratumName(p.stratum) || 'NA')
+      + '（stratum=' + p.stratum + '）');
     lines.push('（自查模式）事件划分: ' + p.split
       + '　分层: ' + p.stratum + '　pseudo_label: ' + p.pseudo_label
       + '　conf_flood: ' + p.conf_flood + '　conf_nonflood: ' + p.conf_nonflood);

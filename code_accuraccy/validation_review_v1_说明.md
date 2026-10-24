@@ -1,8 +1,8 @@
 # `validation_review_v1.js` 说明文档
 
-> 对应版本：2026-10-23（【改动51】NDVI 植被淹没分支并入 High Flood + 删掉第 3/4 版本差异层 + 删掉 `new_label` / `old_label` / `old_sar_flood` 新旧对照，分层由六层收敛为四层）
+> 对应版本：2026-10-24（【改动53】`ndvi` 与 `mndwi` 解耦，NDVI 由「逐景 max」改为「逐景 median」，与 `validation_review_temp.js` 的【改动48】对齐；其前置版本为 2026-10-24【改动52】判读面板的「抽样层」行由无条件显示改为受 `REVIEW_HIDE_PSEUDO` 控制，修复盲判泄露；再前为 2026-10-23【改动51】NDVI 植被淹没分支并入 High Flood + 删掉第 3/4 版本差异层 + 删掉 `new_label` / `old_label` / `old_sar_flood` 新旧对照，分层由六层收敛为四层）
 > 基线：从 `validation_review.js`（1973 行）复制而来，只在本文件上改动；`validation_review.js` 保持原样未动。
-> 代码规模：**1945 行**，LF 行尾、无 BOM，MD5 `18b0144836ab01399376d445e5645b5c`（2026-10-23 实测）。
+> 代码规模：**1957 行**，LF 行尾、无 BOM。**本文件不再登记 MD5**：脚本仍在迭代，逐次登记指纹只会制造过期信息；需要校验时以 `md5sum code_accuraccy/validation_review_v1.js` 现场计算为准。
 > 同目录相关文件：`validation_review_说明.md`（原始版说明，六层口径）、`validation_review.js`（原始版代码）、`validation_points.js`（第一阶段）
 > 判读数据：`csvdata/validation_points/Wuhan_validation_recollect_ref_fix.csv`（700 点批）、`csvdata/validation_points/Wuhan_validation_recollect_202123_ref_fix.csv`（385 点批）
 
@@ -34,20 +34,22 @@
 | 位置 | 原始版 | 本分支（`validation_review_v1.js`） |
 | --- | --- | --- |
 | `:71` | 无 | **新增** `var NDVI_VEG_FLOOD_TH = 0.3;` |
-| `:972-976` | 只有 `opticalFlood` | **新增** `opticalFloodVeg` 与 `opticalFloodUsed = opticalFlood.or(opticalFloodVeg)`；`opticalFlood` 原样保留 |
-| `:1002` | `highConfidenceFlood.and(opticalFlood)` | `.and(opticalFloodUsed)` |
-| `:1130` | `missedByOptical` 用 `opticalFlood.not()` | 用 `opticalFloodUsed.not()`（被植被分支救回的像元不再算漏检） |
-| 原 `validation_review.js:1113-1127` | 有 `oldSarFlood01` / `oldHighFlood01` / `oldMediumFlood01` / `oldFloodUsed` / `droppedByNewThr` / `preLooksWater` / `cutPreWater` / `cutPostWeak`、`newLabelBand` / `oldLabelBand` / `oldSarFloodBand` | **整块删除**（15 行 + 3 个 band）；v1 中该处 `:1103-1129` 仅剩 4.10b 注释块 |
-| `:1135` | `samplable = knownArea.or(droppedByNewThr).or(missedByOptical)` | `samplable = knownArea.or(missedByOptical)` |
-| `:1136-1141` | `stratum` 链 5 个 `.where()`（3/4/1/2/5） | 3 个 `.where()`：`highFlood01→1`、`mediumFlood01→2`、`missedByOptical→3` |
-| `:1449-1454` | `REVIEW_STRATA` 六项 | **四项**：`0 nonflood` / `1 high_flood` / `2 medium_flood` / `3 missed_optical` |
-| `:1460-1466` | `20/20/20/100/100/100` | `{nonflood:20, high_flood:20, medium_flood:20, missed_optical:100}`，每场最多 **160** 点 |
-| `:1483-1491` | `REVIEW_SELECTORS` 27 列 | **24 列**（删 `new_label` / `old_label` / `old_sar_flood`） |
-| `:1569` | `pseudo_label: f.get('new_label')` | `pseudo_label: sv.eq(1).add(sv.eq(2)).subtract(sv.eq(3))`，由 `stratum` 换算 |
-| `:1698-1701` | `{min:0, max:5}` + 6 色 | `{min:0, max:3}` + 4 色 `['d9d9d9','2166ac','92c5de','f2b134']` |
-| `:1782` | 面板显示 `new_label` / `old_label` / `old_sar_flood` | 只显示 `stratum` 与 `pseudo_label` |
+| `:980-984` | 只有 `opticalFlood` | **新增** `opticalFloodVeg` 与 `opticalFloodUsed = opticalFlood.or(opticalFloodVeg)`；`opticalFlood` 原样保留 |
+| `:1010` | `highConfidenceFlood.and(opticalFlood)` | `.and(opticalFloodUsed)` |
+| `:1138` | `missedByOptical` 用 `opticalFlood.not()` | 用 `opticalFloodUsed.not()`（被植被分支救回的像元不再算漏检） |
+| 原 `validation_review.js:1113-1127` | 有 `oldSarFlood01` / `oldHighFlood01` / `oldMediumFlood01` / `oldFloodUsed` / `droppedByNewThr` / `preLooksWater` / `cutPreWater` / `cutPostWeak`、`newLabelBand` / `oldLabelBand` / `oldSarFloodBand` | **整块删除**（15 行 + 3 个 band）；v1 中该处 `:1112-1137` 仅剩 4.10b 注释块 |
+| `:1143` | `samplable = knownArea.or(droppedByNewThr).or(missedByOptical)` | `samplable = knownArea.or(missedByOptical)` |
+| `:1144-1150` | `stratum` 链 5 个 `.where()`（3/4/1/2/5） | 3 个 `.where()`：`highFlood01→1`、`mediumFlood01→2`、`missedByOptical→3` |
+| `:1457-1462` | `REVIEW_STRATA` 六项 | **四项**：`0 nonflood` / `1 high_flood` / `2 medium_flood` / `3 missed_optical` |
+| `:1468-1473` | `20/20/20/100/100/100` | `{nonflood:20, high_flood:20, medium_flood:20, missed_optical:100}`，每场最多 **160** 点 |
+| `:1491-1499` | `REVIEW_SELECTORS` 27 列 | **24 列**（删 `new_label` / `old_label` / `old_sar_flood`） |
+| `:1577` | `pseudo_label: f.get('new_label')` | `pseudo_label: sv.eq(1).add(sv.eq(2)).subtract(sv.eq(3))`，由 `stratum` 换算 |
+| `:1706-1709` | `{min:0, max:5}` + 6 色 | `{min:0, max:3}` + 4 色 `['d9d9d9','2166ac','92c5de','f2b134']` |
+| `:1793-1795` | 面板显示 `new_label` / `old_label` / `old_sar_flood` | 只显示 `stratum` 与 `pseudo_label`（【改动52】起整行都只在自查模式下出现） |
+| `:1786-1796` | 「抽样层」行写在 `lines` 数组首行，不受 `REVIEW_HIDE_PSEUDO` 控制 | **【改动52】移到 `if (!REVIEW_HIDE_PSEUDO)` 块内用 `unshift` 插入**，与分层图层同一开关 |
+| `:961-962` | `var ndvi = s2Idx.select('NDVI')`（随 `S2_INDEX_STAT='max'`） | **【改动53】`ndvi` 改取 `s2IdxCol.select('NDVI').median()`**，`mndwi` 不变，仍走 `s2Idx`（max） |
 
-**未改动**：四条绝对阈值（−15 / −23 / −16 / −22）、两条相对阈值（−4.0 / −3.5）、`MNDWI_THRESHOLD = 0.2`、`SLOPE_LIMIT`、`STABLE_TOLERANCE`、`PERMANENT_WATER_TH`、`S2_MAX_CLOUD`、`S2_INDEX_STAT = 'max'`、`DEBIAS_MODE`、`S2_CLOUD_MASK = 'SCL_AND_QA60'`（`:181`）、`SAMPLE_SCALE = 100`、`REVIEW_SAMPLE_SCALE = 30`、`SAMPLE_SEED = 20260927`、`dropNulls: false`、`RUN_EVENT_NAMES`（`:500-503`，仍是 `2016_0630` + `2023_0719`）、`VALIDATION_EVENT_NAMES`（`:518-524`）、`eventSplit()`、`buildEvent` 其余全部逻辑、判读面板交互、导出文件名（`Wuhan_validation_reference` / `Wuhan_validation_review_sheet`）。
+**未改动**：四条绝对阈值（−15 / −23 / −16 / −22）、两条相对阈值（−4.0 / −3.5）、`MNDWI_THRESHOLD = 0.2`、`SLOPE_LIMIT`、`STABLE_TOLERANCE`、`PERMANENT_WATER_TH`、`S2_MAX_CLOUD`、`S2_INDEX_STAT = 'max'`（**MNDWI 仍用它；NDVI 自【改动53】起不再跟随，见 6.2**）、`DEBIAS_MODE`、`S2_CLOUD_MASK = 'SCL_AND_QA60'`（`:181`）、`SAMPLE_SCALE = 100`、`REVIEW_SAMPLE_SCALE = 30`、`SAMPLE_SEED = 20260927`、`dropNulls: false`、`RUN_EVENT_NAMES`（`:500-503`，仍是 `2016_0630` + `2023_0719`）、`VALIDATION_EVENT_NAMES`（`:518-524`）、`eventSplit()`、`buildEvent` 其余全部逻辑、判读面板交互、导出文件名（`Wuhan_validation_reference` / `Wuhan_validation_review_sheet`）。
 
 ---
 
@@ -63,11 +65,11 @@
 
 ```js
 var NDVI_VEG_FLOOD_TH = 0.3;                                          // :71
-var opticalFloodVeg = mndwi.lte(MNDWI_THRESHOLD)                      // :972-975
+var opticalFloodVeg = mndwi.lte(MNDWI_THRESHOLD)                      // :980-983
   .and(ndvi.gte(NDVI_VEG_FLOOD_TH))
   .unmask(0).and(s2Valid)
   .rename('Optical_Flood_Veg');
-var opticalFloodUsed = opticalFlood.or(opticalFloodVeg);              // :976
+var opticalFloodUsed = opticalFlood.or(opticalFloodVeg);              // :984
 ```
 
 - **`NDVI ≥ 0.3` 是开关**，不是连续权重。S2 有效子集内按 NDVI 分箱的真洪率在 0.3 处有明显跳变（`[0.2,0.3)` 17.4% → `[0.3,0.4)` 44.4%），0.4 / 0.5 之后增益饱和，所以门槛取 0.3 已够，往后调只减样本不加精度。
@@ -80,10 +82,10 @@ var opticalFloodUsed = opticalFlood.or(opticalFloodVeg);              // :976
 
 | 位置 | 用途 | 是否该跟着变 |
 | --- | --- | --- |
-| `:1002` `highConfidenceFlood` | 目标 | **要变** |
-| `:1130` `missedByOptical`（第 3 层定义） | 不跟着变会让新判洪的植被点同时满足层 1 与层 3，`stratum` 被写成 3（`where` 链里 `missedByOptical` 在后、优先级高），出现 `pseudo_label = 1` 但 `stratum = 3` 的矛盾行 | **要变** |
+| `:1010` `highConfidenceFlood` | 目标 | **要变** |
+| `:1138` `missedByOptical`（第 3 层定义） | 不跟着变会让新判洪的植被点同时满足层 1 与层 3，`stratum` 被写成 3（`where` 链里 `missedByOptical` 在后、优先级高），出现 `pseudo_label = 1` 但 `stratum = 3` 的矛盾行 | **要变** |
 | `oldHighFlood01`（旧规则标签） | 本分支已整块删除 | 不适用 |
-| `:1227` `sensCommon`（`DIAG` 分支诊断，`opticalFlood.or(s2Valid.not())`） | 历史 `DIAG` 表可比性 | **不该变**，保持 `opticalFlood` |
+| `:1234` `sensCommon`（`DIAG` 分支诊断，`opticalFlood.or(s2Valid.not())`） | 历史 `DIAG` 表可比性 | **不该变**，保持 `opticalFlood` |
 
 所以本分支保留 `opticalFlood` 原义、新增 `opticalFloodUsed` 只给前两处用。
 
@@ -103,6 +105,8 @@ var opticalFloodUsed = opticalFlood.or(opticalFloodVeg);              // :976
 - `2023_0719` 的覆盖是 **0.946**，MNDWI 低是可靠的"不是水"，NDVI 高只是作物长势好 → 植被分支一半是误报（52.2%）。
 
 这条差异意味着**单靠光学无法把两个事件分开**。若要把 `2023_0719` 的误报压下去，必须在分支上加 SAR 侧加固条件（实测 `∧ SARmin ≥ 1` 可把新增点精确率提到 96.7% 且正类精确率不降；`∧ SARmin ≥ 2` 到 100%），但那属于下一轮改动，**本分支未加**。
+
+> **【改动53】起本节数字已过期**：上表是 `ndvi` 跟随 `S2_INDEX_STAT='max'`（`:137`）时算的。改成逐景 median（`:961`）后 `NDVI` 取值整体下移（窗口内 18 景取中位而非取最大），`opticalFloodVeg` 的触发像元会减少，`2016_0630` / `2023_0719` 的 high_flood 点数与新增点真洪率都要重跑才能再引用。表内数字仅作为"植被分支加与不加"的历史对照保留。
 
 ---
 
@@ -133,7 +137,7 @@ var opticalFloodUsed = opticalFlood.or(opticalFloodVeg);              // :976
 
 **第 3 层的口径限定**：它问的是"S2 判非水是否否掉了真淹没"，不是"SAR 变化本身不成立"。如果该层真洪占比高，矛盾在光学项（`MNDWI_THRESHOLD`、S2 时相），**不要用它去推四条 S1 阈值的松紧**。另外它是固定配额的非随机分层抽样，且像元 `label = −1`、不在 `knownArea` 的混淆矩阵内，**加权口径未定前不能直接并入 Recall**。
 
-**`pseudo_label` 由 `stratum` 换算**（`:1569`）：`sv.eq(1).add(sv.eq(2)).subtract(sv.eq(3))`——三个 `eq` 互斥，加法等价于查表：0→0、1/2→1、3→−1。这样就不再依赖任何 `new_label` 波段。
+**`pseudo_label` 由 `stratum` 换算**（`:1577`）：`sv.eq(1).add(sv.eq(2)).subtract(sv.eq(3))`——三个 `eq` 互斥，加法等价于查表：0→0、1/2→1、3→−1。这样就不再依赖任何 `new_label` 波段。
 
 ---
 
@@ -162,7 +166,7 @@ var opticalFloodUsed = opticalFlood.or(opticalFloodVeg);              // :976
 | --- | --- | --- |
 | `PRE_WINDOW_DAYS` / `PRE_GAP_DAYS` | 24 / 5 天 | 事件前基线窗口、与事件开始的间隔 |
 | `S1_POST_PAD_DAYS` / `S2_POST_PAD_DAYS` | 18 / 18 天 | S1 搜索窗口（合成恒为"最早一景 + 8 天"）、S2 后窗 |
-| `S2_INDEX_STAT` | `'max'` | `:137` 逐景算 NDVI / MNDWI 后取时间维 max（两指数共用这一个统计量） |
+| `S2_INDEX_STAT` | `'max'` | `:137` 逐景算 NDVI / MNDWI 后取时间维 max。**【改动53】起 NDVI 不再跟随此参数**：`ndvi` 恒取逐景 median（`:961`），此参数只作用于 MNDWI |
 | `DEBIAS_MODE` | `'perImage'` | `:155` 逐景扣各自相对前窗基线的中位偏移 |
 | `S2_CLOUD_MASK` | `'SCL_AND_QA60'` | `:181` 与主脚本【改动46】对齐；L1C 事件自动退回 QA60 |
 | `S1_FILL_DB` | −50 | GRD 切片填充值，必须掩掉 |
@@ -175,7 +179,7 @@ var opticalFloodUsed = opticalFlood.or(opticalFloodVeg);              // :976
 | `SAMPLE_SCALE` | 100 m | `:78` 统计尺度（去偏中值、稳定区）；不用于判读点 |
 | `REVIEW_SAMPLE_SCALE` | 30 m | `:92` 判读点抽样与分层直方图尺度 |
 | `SAMPLE_SEED` | 20260927 | `:80` 分层抽样随机种子 |
-| `dropNulls` | `false` | `:1554` **必须显式传**：`reviewImage` 的 `label` 带掩膜为 `knownArea`，层 3 按构造在外，默认 `true` 会整层剔掉 |
+| `dropNulls` | `false` | `:1562` **必须显式传**：`reviewImage` 的 `label` 带掩膜为 `knownArea`，层 3 按构造在外，默认 `true` 会整层剔掉 |
 | `RUN_EVENT_NAMES` | 两场 | `:500-503` `Wuhan_2016_0630` / `Wuhan_2023_0719` |
 | `VALIDATION_EVENT_NAMES` | 五场 | `:518-524` 决定 `split`（`valid` / `tune`），两场都在内故 `split` 全为 `valid` |
 
@@ -183,18 +187,18 @@ var opticalFloodUsed = opticalFlood.or(opticalFloodVeg);              // :976
 
 | 参数 | 值 | 说明 |
 | --- | --- | --- |
-| `REVIEW_HIDE_PSEUDO` | `true` | `:1429` 盲判模式，不显示伪标签、分层、置信度 |
-| `REVIEW_JUMP_ZOOM` | 15 | `:1432` 跳到某点的缩放级别 |
-| `REVIEW_AUTO_NEXT` | `true` | `:1433` 记录后自动跳下一点 |
-| `EXPORT_BLANK_SHEET` | `false` | `:1434` |
-| **`REVIEW_POINTS_PER_STRATUM`** | **20 / 20 / 20 / 100** | **`:1460-1466` 每场最多 160 点** |
-| `REVIEW_STRATA` | 四项 | `:1449-1454` 顺序必须与 `stratum` 值 0..3 对齐，`STRATUM_NAMES`（`:1474`）由它 map 生成 |
+| `REVIEW_HIDE_PSEUDO` | `true` | `:1437` 盲判模式，不显示伪标签、分层、置信度 |
+| `REVIEW_JUMP_ZOOM` | 15 | `:1440` 跳到某点的缩放级别 |
+| `REVIEW_AUTO_NEXT` | `true` | `:1441` 记录后自动跳下一点 |
+| `EXPORT_BLANK_SHEET` | `false` | `:1442` |
+| **`REVIEW_POINTS_PER_STRATUM`** | **20 / 20 / 20 / 100** | **`:1468-1473` 每场最多 160 点** |
+| `REVIEW_STRATA` | 四项 | `:1457-1462` 顺序必须与 `stratum` 值 0..3 对齐，`STRATUM_NAMES`（`:1474`）由它 map 生成 |
 
 ---
 
 ## 7. 导出列（`REVIEW_SELECTORS`，24 列）
 
-`:1483-1491` 实测：
+`:1491-1499` 实测：
 
 | 组 | 列 |
 | --- | --- |
@@ -206,7 +210,7 @@ var opticalFloodUsed = opticalFlood.or(opticalFloodVeg);              // :976
 | SAR | `VV`、`VH`、`VV_diff`、`VH_diff`、`VV_ratio` |
 | 光学与地形 | `NDVI`、`MNDWI`、`DEM`、`slope`、`S2_Valid` |
 
-导出时追加 `reference` / `confidence` 两列，共 **26 列**。文件名（`description`）：`Wuhan_validation_reference`（`:1877`）；线下底表 `Wuhan_validation_review_sheet`（`:1616`）。
+导出时追加 `reference` / `confidence` 两列，共 **26 列**。文件名（`description`）：`Wuhan_validation_reference`（`:1889`）；线下底表 `Wuhan_validation_review_sheet`（`:1624`）。
 
 **相对原始版删掉的三列**：`new_label`（新规则标签，已由 `pseudo_label` 承接）、`old_label`（旧规则标签）、`old_sar_flood`（旧 SAR 候选）。旧版本对照已随第 3/4 层一并删除，这三列在新口径下没有可对照的对象。
 
@@ -224,7 +228,7 @@ var opticalFloodUsed = opticalFlood.or(opticalFloodVeg);              // :976
    - `JRC 永久水体`、`DEM`、`Slope`：排除常年水面与陡坡。
 4. 点 **Flood (1) / Non-Flood (0) / Uncertain (-1)** 并选 `confidence`（2 / 1 / 0），自动跳下一点；点错用「撤销上一点」。
 5. 判完点 **导出判读结果 CSV**，再到 **Tasks 面板点 RUN** 才真正导出到 Drive。
-6. 若要自查（开卷看分层），把 `REVIEW_HIDE_PSEUDO` 改成 `false`，会多出「判读分层」图层（4 色）与面板上的 `stratum` / `pseudo_label` 行。
+6. 若要自查（开卷看分层），把 `REVIEW_HIDE_PSEUDO` 改成 `false`，会多出「判读分层」图层（4 色）与面板首行的「抽样层 · stratum」以及末行的 `pseudo_label` 自查摘要。
 
 **注意**：Code Editor 每次 Run 都重置脚本状态，判读结果只存在内存里，必须在一次会话内判完并导出；判不完就按事件分批（改 `RUN_EVENT_NAMES` 点名几场）。
 
@@ -232,7 +236,7 @@ var opticalFloodUsed = opticalFlood.or(opticalFloodVeg);              // :976
 
 ## 9. 判读口径与注意事项
 
-1. **盲判**：默认不显示伪标签、分层与置信度。面板始终显示分层层名仅用于导航，不构成提示。
+1. **盲判**：默认不显示伪标签、分层与置信度。分层层名也只在自查模式下出现（【改动52】修复——此前它在面板首行无条件显示，而层号本身就是伪标签）。
 2. **`reference` 含义**：1 = Flood，0 = Non-Flood，−1 = Uncertain。这是阈值调整与精度评价的唯一真值来源。
 3. **`confidence` 含义**：2 = 高可信、1 = 一般可信、0 = 无法判断。"无法判断"不等于"判断错了"，统计时单列一档。
 4. **`label = −1` 与 `reference = −1` 不是一回事**：前者是伪标签掩膜未定（第 3 层全部如此），后者是没判读或判不了。核算时分别报数。
@@ -254,6 +258,8 @@ var opticalFloodUsed = opticalFlood.or(opticalFloodVeg);              // :976
 
 层 1 里分别有 149 点（700 批）/ 2 点（385 批）是被植被分支从原第 5 层救回的。两批第 3 层真洪率差得很大（29.2% vs 72.7%），同样是 S2 覆盖差异所致，外推要谨慎。
 
+> **【改动53】起本节数字已过期**：这两批已判读点是在 `NDVI = 逐景 max` 口径下归层的，`ndvi` 改成 median 后层归属会重新漂移，上表须用新口径重算，不能与前表直接比较。
+
 ---
 
 ## 11. 已知限制与待办
@@ -261,7 +267,8 @@ var opticalFloodUsed = opticalFlood.or(opticalFloodVeg);              // :976
 | 级别 | 事项 | 说明 |
 | --- | --- | --- |
 | 必须 | **本分支未在 GEE 实跑** | 只做了静态检查（`node --check` 通过、已删变量在非注释代码里引用数全 0、`REVIEW_SELECTORS` 24 项、`REVIEW_STRATA` 值 0..3）。Run 后须核对分层直方图的键恰为 `0/1/2/3`，以及两组请求/返回点数逐场相等 |
-| 必须 | **植被分支在光学充足事件上误报率高** | `2023_0719`（S2 覆盖 0.946）新增点真洪率仅 52.2%，把该场 high_flood 精确率从 90.9% 压到 65.2%。要压住须加 SAR 侧加固条件（`SARmin ≥ 1` 实测可到 96.7% 且正类精确率不降），本分支**尚未加** |
+| 必须 | **`NDVI` 口径已改，全部实测数字待重跑** | 【改动53】把 `ndvi` 由逐景 max 改为逐景 median（`:961`），`opticalFloodVeg` 的触发量随之变化，3.4 节与 10 节的实测表均不再代表当前代码 |
+| 必须 | **植被分支在光学充足事件上误报率高** | `2023_0719`（S2 覆盖 0.946）新增点真洪率仅 52.2%，把该场 high_flood 精确率从 90.9% 压到 65.2%（NDVI=max 口径下的数字，median 后须重测）。要压住须加 SAR 侧加固条件（`SARmin ≥ 1` 实测可到 96.7% 且正类精确率不降），本分支**尚未加** |
 | 必须 | **主脚本未同步** | `code/pseudo_labels1.js` 仍是 `mndwi > 0.2` 单条件，本分支的植被分支只在判读台生效。两处口径不一致，判读结论不能直接回填主脚本重跑 |
 | 注意 | **删层后 `stratum = 0` 不再纯净** | 原 3/4 层退出样本后，其像元的 `label` 仍为 −1，但会出现在 0 层池里。按 `pseudo_label = 0` 统计时须剔除 `label = −1` |
 | 注意 | **第 3 层不能直接并入 Recall** | 固定配额的非随机分层抽样，且像元 `label = −1`、不在 `knownArea` 混淆矩阵内，加权口径未定 |
@@ -275,4 +282,6 @@ var opticalFloodUsed = opticalFlood.or(opticalFloodVeg);              // :976
 
 | 日期 | 内容 |
 | --- | --- |
-| 2026-10-23 | 【改动51】从 `validation_review.js`（1973 行）复制出 `validation_review_v1.js` 并改造为**四层 + NDVI 植被分支**版本：①`:71` 新增 `NDVI_VEG_FLOOD_TH = 0.3`；②`:972-976` 新增 `opticalFloodVeg`（`MNDWI ≤ 0.2 ∧ NDVI ≥ 0.3`）与 `opticalFloodUsed = opticalFlood ∨ opticalFloodVeg`，`opticalFlood` 原义保留；③`:1002` High Flood 光学条件改用 `opticalFloodUsed`；④`:1130` `missedByOptical` 同步改用 `opticalFloodUsed.not()`，避免同一像元既算判洪又算漏检；⑤**删除**原第 3/4 层及其整套新旧对照（`oldSarFlood01` / `oldHighFlood01` / `oldMediumFlood01` / `oldFloodUsed` / `droppedByNewThr` / `preLooksWater` / `cutPreWater` / `cutPostWeak`、`newLabelBand` / `oldLabelBand` / `oldSarFloodBand` 共 15 行 + 3 个 band）；⑥`samplable = knownArea.or(missedByOptical)`；⑦`stratum` 链收敛为四层；⑧`REVIEW_STRATA` 六项 → 四项（`missed_optical` 值 5 → 3）；⑨配额 `20/20/20/100/100/100` → `20/20/20/100`，每场 360 → 160；⑩`REVIEW_SELECTORS` 27 → **24 列**（删 `new_label` / `old_label` / `old_sar_flood`）；⑪`pseudo_label` 改由 `stratum` 换算（0→0 / 1,2→1 / 3→−1）；⑫分层图层 `max:5`+6 色 → `max:3`+4 色；⑬面板自查行去掉三列；⑭文案全面由「六层」改「四层」。**原 3/4 层像元不归入 0/1/2 而是退出样本**（实测 700 批退出 306、385 批退出 148），理由是该批像元过不了六条阈值、也进不了 `sarStable01` 的非洪条件。文件 1973 → 1945 行，`node --check` 通过。**未在 GEE 实跑**。本文档为新建。 |
+| 2026-10-23 | 【改动51】从 `validation_review.js`（1973 行）复制出 `validation_review_v1.js` 并改造为**四层 + NDVI 植被分支**版本：①`:71` 新增 `NDVI_VEG_FLOOD_TH = 0.3`；②`:980-984` 新增 `opticalFloodVeg`（`MNDWI ≤ 0.2 ∧ NDVI ≥ 0.3`）与 `opticalFloodUsed = opticalFlood ∨ opticalFloodVeg`，`opticalFlood` 原义保留；③`:1010` High Flood 光学条件改用 `opticalFloodUsed`；④`:1138` `missedByOptical` 同步改用 `opticalFloodUsed.not()`，避免同一像元既算判洪又算漏检；⑤**删除**原第 3/4 层及其整套新旧对照（`oldSarFlood01` / `oldHighFlood01` / `oldMediumFlood01` / `oldFloodUsed` / `droppedByNewThr` / `preLooksWater` / `cutPreWater` / `cutPostWeak`、`newLabelBand` / `oldLabelBand` / `oldSarFloodBand` 共 15 行 + 3 个 band）；⑥`samplable = knownArea.or(missedByOptical)`；⑦`stratum` 链收敛为四层；⑧`REVIEW_STRATA` 六项 → 四项（`missed_optical` 值 5 → 3）；⑨配额 `20/20/20/100/100/100` → `20/20/20/100`，每场 360 → 160；⑩`REVIEW_SELECTORS` 27 → **24 列**（删 `new_label` / `old_label` / `old_sar_flood`）；⑪`pseudo_label` 改由 `stratum` 换算（0→0 / 1,2→1 / 3→−1）；⑫分层图层 `max:5`+6 色 → `max:3`+4 色；⑬面板自查行去掉三列；⑭文案全面由「六层」改「四层」。**原 3/4 层像元不归入 0/1/2 而是退出样本**（实测 700 批退出 306、385 批退出 148），理由是该批像元过不了六条阈值、也进不了 `sarStable01` 的非洪条件。文件 1973 → 1945 行，`node --check` 通过。**未在 GEE 实跑**。本文档为新建。 |
+| 2026-10-24 | 【改动52】**修复盲判泄露**：`updateCurrent()` 里「抽样层: xxx（stratum=N）」一行原写在 `lines` 数组首行（旧 `:1766-1767`），不受任何开关控制；而 `stratum` 值 1/2/3 分别就是 high_flood / medium_flood / missed_optical，等于把伪标签答案写在面板第一行，与已受 `REVIEW_HIDE_PSEUDO` 控制的分层图层口径分叉。①`:1765` 从 `lines` 数组删掉该行及其注释；②`:1786-1796` 在 `if (!REVIEW_HIDE_PSEUDO)` 块内用 `lines.unshift(...)` 插回，`unshift` 置于 `push` 之前以保持「抽样层 → 6 行证据 → 自查摘要」的渲染顺序。**只改 UI 字符串，不碰任何计算**：`REVIEW_SELECTORS`、`r.props` 取数路径、判读记录、点位与导出 26 列全部不变；`stratumName()`（`:1474-1480`）保住唯一调用点，无死代码；不新增常量。盲判下面板少首行，自查模式下逐行与改动前一致。文件 1945 → 1949 行，`node --check` 通过。**未在 GEE 实跑**。 |
+| 2026-10-24 | 【改动53】**NDVI 与 MNDWI 解耦**：`var ndvi = s2Idx.select('NDVI')` 改为 `var ndvi = s2IdxCol.select('NDVI').median().clip(roi)`（`:961`）。原写法让 NDVI 跟着 `S2_INDEX_STAT='max'`（`:137`）走，18 天窗口内逐景取最大会把长势最好的那一景的 NDVI 当成全窗代表，在植被分支里系统性抬高 `opticalFloodVeg`；且与 `code_accuraccy/validation_review_temp.js:961`（【改动48】）不同口径，判读台 NDVI 与两批固定点重采 CSV 的 `NDVI` 列不可比。①只改 `ndvi` 一行，`mndwi` 仍走 `s2Idx`（max），`S2_INDEX_STAT` 常量不动；②`opticalFlood`（`mndwi > 0.2`）不受影响，只有 `opticalFloodVeg`（`mndwi ≤ 0.2 ∧ ndvi ≥ NDVI_VEG_FLOOD_TH`）随之变化，因而 High Flood → `label` / `stratum` / 直方图会变，**该变化是预期内的，须重跑比对**；③`ndvi` 的其余消费者全部自动跟随、无需逐处改：`opticalFloodVeg`（`:981`）、`stratumHist` 的 `ndvi.unmask(0)` 参与 30 m 直方图（`:1175`）、导出列 `NDVI`（`:1498`，取自 `REVIEW_SELECTORS`）、证据图层（`:1692`）。文件 1949 → 1957 行（+8 行注释），LF 行尾、无 BOM，`node --check` 通过。**未在 GEE 实跑**。3.4 节与 10 节的实测数字仍是 NDVI=max 口径下得出的，改动后须重测。 |
