@@ -1092,12 +1092,14 @@ function buildEvent(ev) {
 
   // High Non-Flood 的光学项与 SAR 路径配对（取代原 opticalNonWater 并列取"且"）：
   //   pathPreWater     → 光学也判水（MNDWI > 0.2）："事件前就是水面"两套传感器一致；
-  //   pathPostNotWater → 光学也判干（MNDWI < 0）："事件后未成水"两套传感器一致。
+  //   pathPostNotWater → 光学也判干（MNDWI < 0.2）："事件后未成水"两套传感器一致。
+  //   【改动58】post 侧门槛由 MNDWI < 0 放宽到 MNDWI < 0.2（= MNDWI_THRESHOLD），
+  //     与 pre 侧的 MNDWI > 0.2 在光学轴上严格互补，5.1 表光学行据此对齐。
   //   mndwi 只在 s2Valid 内有意义，故先 updateMask(s2Valid) 再判，
   //   最后统一 unmask(0).and(s2Valid)：无 S2 处直接判否，交给 Medium 列承载。
   var mndwiW = mndwi.updateMask(s2Valid);
   var highNonFloodOptical = pathPreWater.and(mndwiW.gt(MNDWI_THRESHOLD))
-    .or(pathPostNotWater.and(mndwiW.lt(0)))
+    .or(pathPostNotWater.and(mndwiW.lt(MNDWI_THRESHOLD)))
     .unmask(0).and(s2Valid);
 
   // 本列不再重复写 .and(s2Valid)：该约束已由 highNonFloodOptical 末尾的 .and(s2Valid) 承载。

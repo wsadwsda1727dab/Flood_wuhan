@@ -542,7 +542,7 @@ pathPreWater     = vv_pre     < VV_PRE_NONWATER_TH(-15) ∧ vh_pre     < VH_POST
 pathPostNotWater = vv_post_c  > VV_POST_WATER_TH(-16)   ∧ vh_post_c  > VH_PRE_NONWATER_TH(-23)
 negSarCore       = (pathPreWater ∨ pathPostNotWater) ∧ s1Valid
 
-highNonFloodOptical = pathPreWater.and(mndwi > 0.2) ∨ pathPostNotWater.and(mndwi < 0)   ← 与路径配对
+highNonFloodOptical = pathPreWater.and(mndwi > 0.2) ∨ pathPostNotWater.and(mndwi < 0.2)   ← 与路径配对（【改动58】post 侧 0 → 0.2）
 HighConfidenceNonFlood   = negSarCore ∧ highNonFloodOptical ∧ nonPermanentWater
 MediumConfidenceNonFlood = negSarCore ∧ s2Valid.not()      ∧ nonPermanentWater          ← 不看光学
 ```
