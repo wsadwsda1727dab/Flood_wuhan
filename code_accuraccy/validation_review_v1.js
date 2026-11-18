@@ -57,8 +57,8 @@ var VH_THRESHOLD = -3.5;       // VH 后-前 下降超过 3.5 dB
 //   注意：这 4 个值是 IW GRD 的**参考初值**，未按本区标定；标定它们正是本判读台这一轮的任务。
 var VV_PRE_NONWATER_TH = -15;  // 事件前 VV > -15 dB 才视为非水
 var VH_PRE_NONWATER_TH = -23;  // 事件前 VH > -23 dB 才视为非水【改动42】
-var VV_POST_WATER_TH = -16;    // 事件后 VV < -16 dB 才视为水体
-var VH_POST_WATER_TH = -22;    // 事件后 VH < -22 dB 才视为水体
+var VV_POST_WATER_TH = -15;    // 事件后 VV < -15 dB 才视为水体【改动61】由 -16 放宽
+var VH_POST_WATER_TH = -23;    // 事件后 VH < -23 dB 才视为水体【改动60】由 -22 收紧
 var MNDWI_THRESHOLD = 0.2;     // 光学水体阈值
 // 【改动51】植被覆盖区淹没的光学辅助阈值（只在有 S2 的 High Flood 分支里用）
 //   背景：MNDWI 判水对"水面"很硬，但对**被植被覆盖的淹没区**会失效——冠层反射以 NIR 为主，
@@ -905,7 +905,7 @@ function buildEvent(ev) {
 
   // 【改动34】新增水体判定同时要求：事件前非水 + 事件后为水 + 相对下降超阈值。
   //   前两项（vv_diff / vh_diff）是原规则，后四项是新增的"绝对量级"维度：
-  //     事件前要够亮（> -15 / > -20）才承认是陆面，事件后要够暗（< -16 / < -22）才承认是水面。
+  //     事件前要够亮（> -15 / > -23）才承认是陆面，事件后要够暗（< -15 / < -23）才承认是水面。
   //   这样可排除"事件前已经是水体、仅因风场/粗糙度变化使 vv_diff 继续变负"的像元。
   var sarFlood = vv_diff.lt(VV_THRESHOLD)
     .and(vh_diff.lt(VH_THRESHOLD))
@@ -1064,15 +1064,27 @@ function buildEvent(ev) {
   //   与洪涝与否只是相关不是因果；按它判负类会把变化很大但都不成水的像元
   //   （如 vv_pre=−5 → vv_post=−10、vv_pre=−18 → vv_post=−22）排除在负类外，
   //   覆盖面过窄。
-  //   阈值（【改动56】起）：两条路径各修一条轴，交叉不动。
-  //     pathPreWater     VV 用 VV_PRE_NONWATER_TH(-15)、VH 仍用 VH_POST_WATER_TH(-22)
-  //     pathPostNotWater VV 仍用 VV_POST_WATER_TH(-16)、VH 用 VH_PRE_NONWATER_TH(-23)
-  //   ①pre 侧 VV −16 → −15 是**补死区**：正类"事件前非水"要 vv_pre > -15，原负类要
-  //     vv_pre < -16，[−16,−15] 宽 1 dB 两类都不认领；对齐后两类在该轴严格互补。
-  //   ②post 侧 VH −22 → −23 是**放宽覆盖面、不是补死区**：post 侧 VV 以 −16 精确互补
-  //     本无死区，VH 侧原也以 −22 精确互补；改成 −23 后 VH_post_c ∈ (−23,−22] 的像元
-  //     也满足"事件后非水"，负类在 VH 轴扩大 1 dB，代价是夹带少量真淹没。
-  //   ③交叉组（pre 的 VH、post 的 VV）不动：两处调整各修一条轴，交叉改会同时动到
+  //   阈值（【改动56】/【改动60】/【改动61】起）：两条路径各修一条轴，交叉不动。
+  //     pathPreWater     VV 用 VV_PRE_NONWATER_TH(-15)、VH 用 VH_POST_WATER_TH(-23)
+  //     pathPostNotWater VV 用 VV_POST_WATER_TH(-15)、VH 用 VH_PRE_NONWATER_TH(-23)
+  //   ①pre 侧 VV −16 → −15（【改动56】）是**补死区**：正类"事件前非水"要 vv_pre > -15，
+  //     原负类要 vv_pre < -16，[−16,−15] 宽 1 dB 两类都不认领；对齐后两类严格互补。
+  //   ②【改动56】post 侧 VH −22 → −23：负类"事件后非水"的门槛与正类"事件后为水"的
+  //     下界对齐到同一常量。此时 VH 轴两支都以 −23 分界、正负严格互补，原先
+  //     VH∈(−23,−22) 的 1 dB **重叠带（两类都成立）就此消失**。
+  //   ③【改动60】pre 侧 VH 同步：VH_POST_WATER_TH 由 −22 收紧到 −23，`pathPreWater` 的
+  //     VH 门槛随之变为 −23，与正类"事件前非水 > −23"在同一轴严格互补。这样 VH 两支
+  //     不再残留重叠带，正负互斥完全由 VV/VH 四条门槛共同保证。
+  //     代价：VH 收紧使 385 批 10 点掉出可归类（6 点原 positive 层、4 点原负类层），
+  //     unknown 115 → 125，评价覆盖率 67.2% → 64.7%。
+  //   ④【改动61】post 侧 VV −16 → −15（按 `validation_review_v1_说明.md` 5.1 表为准）：
+  //     post 轴两支也统一到 −15，`VV_POST_WATER_TH` 与 `VV_PRE_NONWATER_TH` 同值。
+  //     至此 VV/VH 两条轴、四条门槛全部以 −15 / −23 严格分界，正负两侧在两条轴上
+  //     都互补，不再依赖"只靠一条轴兜住互斥"。
+  //     代价（离线复算，未在 GEE 实跑）：tune 385 unknown 125 → 110、可归类 260 → 275，
+  //     正类变松、负类同时变紧，18 点从 Unknown 进正类；口径 A F1 0.8780 → 0.8466
+  //     （误报 20 → 29），valid 700 F1 0.9258 → 0.9153（召回 0.9811 → 0.9939、误报 22 → 29）。
+  //   ⑤交叉组（pre 的 VH、post 的 VH）不动：两处调整各修一条轴，交叉改会同时动到
   //     另一条路径的语义。
   //   口径：pre 侧用 raw（vv_pre 无去偏版本，去偏只作用于 post 侧，见 :870-871），
   //   post 侧用 vv_post_c / vh_post_c（与正类 sarFlood01 同源）。
@@ -1102,7 +1114,8 @@ function buildEvent(ev) {
   // 与正类互斥由构造保证，故删除原来三条 .not()：
   //   pathPreWater    要 vv_pre  < VV_PRE_NONWATER_TH(-15)，sarFlood01 要 vv_pre  > -15 → 互斥
   //                   （【改动56】把负类门槛对齐到 −15 后，两侧仍以同一常量严格互补）；
-  //   pathPostNotWater 要 vv_post_c > -16，                 sarFlood01 要 vv_post_c < -16 → 互斥；
+  //   pathPostNotWater 要 vv_post_c > -15，                sarFlood01 要 vv_post_c < -15 → 互斥
+  //                   （【改动61】把 post 侧 VV 也统一到 −15 后，两侧仍以同一常量严格互补）；
   //   而 highFlood01 / mediumFlood01 都由 sarFlood01 再加条件得到（⊂ sarFlood01）。
   //   调阈值后的最终兜底仍在下面的 anyFlood01.not()。
   var highConfidenceNonFlood = negSarCore
@@ -1506,7 +1519,7 @@ var EXPORT_BLANK_SHEET = false;      // true = 另导一份"线下判读底表"�
 //     已标定、NDVI 植被分支已并入 High Flood 之后，旧版本对照失去参照意义。
 //     原 3/4 层的像元不归入 0/1/2，而是**退出判读样本**（它们正是没过六条阈值的那批），
 //     实测两批已判点分别退出 306/606 与 148/337。
-//   总点数 ≈ 事件数 × Σ(下面四个数)，每场最多 160 点（某层像元不足时按实际数量取）。
+//   总点数 ≈ 事件数 × Σ(下面四个数)，每场最多 200 点（某层像元不足时按实际数量取）。
 //   单次会话判不完就按事件分批跑（用 RUN_EVENT_NAMES 点名几场）。
 var REVIEW_STRATA = [
   {value: 0, key: 'nonflood',     name: '非洪涝（新规则未判洪）'},
@@ -1514,16 +1527,14 @@ var REVIEW_STRATA = [
   {value: 2, key: 'medium_flood', name: 'Medium Flood（判洪 + 无 S2）'},
   {value: 3, key: 'missed_optical', name: '漏检候选·SAR说水但光学说干'}
 ];
-// 配额（【改动51】）：0/1/2 = 20/20/20，第 3 层 100，每场 160 点。
-//   第 3 层是唯一带"漏检"信号的层，单场 100 点把漏检率 CI 压到 ±8.0pp 量级；
-//   0/1/2 只做标签抽查，精度评价留到新阈值重跑主脚本后另抽，不在这批点上勉强兼顾。
-//   某层实际像元不足配额时按 min(配额, 该层格数) 抽，不会硬抽；请求数 vs 返回数由
-//   【改动40】的 print 自检。
+// 配额：0/1/2/3 = 50/50/50/50，每场 200 点。
+//   四层等额配额，各层独立估计、互不挤占；某层实际像元不足配额时按
+//   min(配额, 该层格数) 抽，不会硬抽；请求数 vs 返回数由【改动40】的 print 自检。
 var REVIEW_POINTS_PER_STRATUM = {
-  nonflood: 20,
-  high_flood: 20,
-  medium_flood: 20,
-  missed_optical: 100
+  nonflood: 50,
+  high_flood: 50,
+  medium_flood: 50,
+  missed_optical: 50
 };
 function stratumName(v) {
   var x = Number(v);

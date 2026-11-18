@@ -107,13 +107,13 @@ vv_diff < -4.0  ∧  vh_diff < -3.5          ← 原规则（相对下降）
 
 `stratum`（判读抽样与分组统计的依据）：
 
-| 值   | 键名             | 含义                                            |
-| --- | -------------- | --------------------------------------------- |
-| 0   | `nonflood`     | 非洪涝（新规则未判洪）                                   |
-| 1   | `high_flood`   | High Flood（判洪 + 光学背书，`conf_flood = 2`）        |
-| 2   | `medium_flood` | Medium Flood（判洪 + 窗口内无 S2，`conf_flood = 1`）   |
-| 3   | `cut_prewater` | **版本差异层**：约束前判洪、约束后不判洪，原因是事件前已是水（未过 `pre` 条件） |
-| 4   | `cut_postweak` | **版本差异层**：同上，原因是事件前非水、事件后不够暗（未过 `post` 条件）    |
+| 值   | 键名               | 含义                                                                                                                                                                                               |
+| --- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 0   | `nonflood`       | 非洪涝（新规则未判洪）                                                                                                                                                                                      |
+| 1   | `high_flood`     | High Flood（判洪 + 光学背书，`conf_flood = 2`）                                                                                                                                                           |
+| 2   | `medium_flood`   | Medium Flood（判洪 + 窗口内无 S2，`conf_flood = 1`）                                                                                                                                                      |
+| 3   | `cut_prewater`   | **版本差异层**：约束前判洪、约束后不判洪，原因是事件前已是水（未过 `pre` 条件）                                                                                                                                                    |
+| 4   | `cut_postweak`   | **版本差异层**：同上，原因是事件前非水、事件后不够暗（未过 `post` 条件）                                                                                                                                                       |
 | 5   | `missed_optical` | **【改动44】漏检候选层**：SAR 六条全过、非永久水、坡度合格，但窗口内有 S2 且光学判为非水（`MNDWI ≤ MNDWI_THRESHOLD`）；最终 `label = −1`（掩膜未定）。**【改动57】起判据里的「光学判非水」改为 `¬opticalFloodUsed`（既非 `MNDWI > 0.2`、也未触发植被分支），与 High Flood 的光学项同源** |
 
 差异层按**最终标签**定义（旧规则 `label = 1` 且新规则 `label ≠ 1`），也就是 Summary10 比 Summary11 多出、随后被删掉的那些像元；候选层面被删但本来就不进标签的像元（永久水体、坡度不合格）不在其中，不需要判读。
@@ -204,15 +204,15 @@ Wuhan_2025_0607  最新年度
 
 **删掉的内容**（`validation_review.js`）：
 
-| 位置 | 内容 |
-| --- | --- |
-| 1 节 | `POINTS_PER_CLASS`（原 200）、`SAMPLE_SELECTORS`（原 18 列） |
-| 4.13 | 配额 `nFloodC` / `nNonFloodC`、`stratifiedSample({classBand:'label' … seed: SAMPLE_SEED})`、`.map` 打事件属性、`nSamples = samples.size().getInfo()` |
-| 4.13 print | 「样本 N 条」一段 |
-| 4.14 | `summary.sample_count` / `summary.status` 不再由样本数决定（当时固定为 `null` / `'OK'`；这两个字段连同整个 4.14 已在【改动38】删除） |
-| 4.16 | return 对象的 `samples` 键 |
-| 5 节 | `allSamples` 合并、`allSamples.size()`、两条 `aggregate_histogram`、print 里的「有样本的时段」（改为「跳过（无 S1）的时段」） |
-| 7 节 | `EXPORT_ALL`、`EXPORT_PER_EVENT` 两个开关及其两块导出 |
+| 位置         | 内容                                                                                                                                         |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1 节        | `POINTS_PER_CLASS`（原 200）、`SAMPLE_SELECTORS`（原 18 列）                                                                                       |
+| 4.13       | 配额 `nFloodC` / `nNonFloodC`、`stratifiedSample({classBand:'label' … seed: SAMPLE_SEED})`、`.map` 打事件属性、`nSamples = samples.size().getInfo()` |
+| 4.13 print | 「样本 N 条」一段                                                                                                                                 |
+| 4.14       | `summary.sample_count` / `summary.status` 不再由样本数决定（当时固定为 `null` / `'OK'`；这两个字段连同整个 4.14 已在【改动38】删除）                                        |
+| 4.16       | return 对象的 `samples` 键                                                                                                                     |
+| 5 节        | `allSamples` 合并、`allSamples.size()`、两条 `aggregate_histogram`、print 里的「有样本的时段」（改为「跳过（无 S1）的时段」）                                             |
+| 7 节        | `EXPORT_ALL`、`EXPORT_PER_EVENT` 两个开关及其两块导出                                                                                                 |
 
 **保留的内容**：`SAMPLE_SCALE`(100 m，统计尺度)、`SAMPLE_SEED`（判读点抽样仍在用）、4.10b 分层带与 `stratumHist`、4.11 特征栈、`reviewImage`、`counts` 与 4.12/4.14/4.15 统计（这三段在【改动38】又被整体删除，见 3.7）、第二部分整段。
 
@@ -355,18 +355,18 @@ var missedByOptical = sarFlood01.and(s2Valid).and(opticalFlood.not())
 
 **改动**：
 
-| 位置 | 改动 |
-| --- | --- |
-| 文件头差异清单 | 新增第 8 条【改动44】（含空集勘误） |
-| 4.10b 注释块 | 补第 5 层含义、`label = −1` 推导、构造性漏检说明、空集勘误 |
-| `samplable` | `knownArea.or(droppedByNewThr)` → 再 `.or(missedByOptical)` |
-| `stratum` 链 | 新增 `.where(missedByOptical, 5)`（放在最后，避免被 0 覆盖） |
-| `stratumHist` print | 文案补 `/ 5=【改动44】漏检·SAR说水光学说干` |
-| `REVIEW_STRATA` | 新增 `{value: 5, key: 'missed_optical', …}` |
+| 位置                          | 改动                                                                       |
+| --------------------------- | ------------------------------------------------------------------------ |
+| 文件头差异清单                     | 新增第 8 条【改动44】（含空集勘误）                                                     |
+| 4.10b 注释块                   | 补第 5 层含义、`label = −1` 推导、构造性漏检说明、空集勘误                                    |
+| `samplable`                 | `knownArea.or(droppedByNewThr)` → 再 `.or(missedByOptical)`               |
+| `stratum` 链                 | 新增 `.where(missedByOptical, 5)`（放在最后，避免被 0 覆盖）                           |
+| `stratumHist` print         | 文案补 `/ 5=【改动44】漏检·SAR说水光学说干`                                             |
+| `REVIEW_STRATA`             | 新增 `{value: 5, key: 'missed_optical', …}`                                |
 | `REVIEW_POINTS_PER_STRATUM` | 新增 `missed_optical: 40`（六层合计 200 点/场；40 是临时值，【改动45】已按分层诊断定稿为 100，见 3.12） |
-| 分层图层配色 | `max: 4` → `5`，palette 追加 `'000000'` |
-| `RUN_EVENT_NAMES` | 三场 → 两场（`2016_0630` / `2023_0719`） |
-| 面板用法文案 | 五层 → 六层，点明「后三层是判断新阈值松紧的关键」 |
+| 分层图层配色                      | `max: 4` → `5`，palette 追加 `'000000'`                                     |
+| `RUN_EVENT_NAMES`           | 三场 → 两场（`2016_0630` / `2023_0719`）                                       |
+| 面板用法文案                      | 五层 → 六层，点明「后三层是判断新阈值松紧的关键」                                               |
 
 **未改动**：`SAMPLE_SCALE = 100`、`REVIEW_SAMPLE_SCALE = 30`、四条阈值、`REVIEW_SELECTORS` 27 列、`buildReviewPoints` 逻辑（配额表多一项后自动生效）。
 
