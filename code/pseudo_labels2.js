@@ -12,6 +12,12 @@ Map.addLayer(DEFAULT_ROI, {color: 'black'}, 'Wuhan');
 var VV_THRESHOLD = -4.0;       // VV 后-前 下降超过 4 dB
 var VH_THRESHOLD = -3.5;       // VH 后-前 下降超过 3.5 dB
 var MNDWI_THRESHOLD = 0.2;     // 光学水体阈值
+// 植被覆盖区淹没的光学辅助阈值（只在有 S2 的 High Flood 分支里用）：
+//   MNDWI 判水对开阔水面很硬，但对被植被覆盖的淹没区会失效——冠层反射以 NIR 为主，
+//   MNDWI 被拉低到 0.2 以下，一块真淹没的农田/林地既进不了 High Flood（要 MNDWI > 0.2），
+//   又进不了 Medium Flood（要窗口内无 S2），最后落到 Unknown。
+//   判据：MNDWI ≤ MNDWI_THRESHOLD 且 NDVI ≥ NDVI_VEG_FLOOD_TH，配合 SAR 六条全过才判 High Flood。
+var NDVI_VEG_FLOOD_TH = 0.3;
 var SLOPE_LIMIT = 5;           // 低坡度阈值（度）
 var STABLE_TOLERANCE = 1.5;    // SAR 稳定区容差（dB）
 var PERMANENT_WATER_TH = 90;   // JRC occurrence 永久水体阈值（%）
@@ -36,14 +42,17 @@ var NONFLOOD_REQUIRE_LOWSLOPE = true;// 负样本是否同样要求低坡度（�
 var PRE_WINDOW_DAYS = 24;  // 事件前基线窗口长度
 var PRE_GAP_DAYS = 5;      // 基线窗口结束 → 事件开始 之间的间隔
 
-// 后窗口按传感器分开设置，两者诉求相反：
-//   Sentinel-1：18 天只是"搜索"窗口，用于保证重访景数足够（重访周期 12 天 + 余量）；
-//               真正参与后时相合成的是 post8（最早一景之后的 8 天），不是整个 18 天。
-//   Sentinel-2：18 天是实际参与合成的时间跨度，覆盖优先；"退水稀释"由逐景 max 口径解决
-//               （见 S2_INDEX_STAT），不靠缩短窗口。
-// 标签语义 = "事件后 18 天内水体的峰值并集"。窗口一变，全部面积数字随之改变，不能跨窗口比较。
-var S1_POST_PAD_DAYS = 18;   // S1 后窗搜索跨度（天）
-var S2_POST_PAD_DAYS = 18;   // S2 后窗跨度（天），个别事件用 s2PostEnd 收窄
+// 后窗口：S1 取 5 天、S2 取 7 天，两者都从事件结束时刻起算。
+//   Sentinel-1：5 天是"搜索"窗口；参与后时相合成的是 post8（最早一景之后的 8 天），
+//               而 post8 在本集合内过滤，跨度受 5 天窗口封顶，实际取法是"窗口内剩下的全部景"。
+//               重访周期 12 天，5 天窗能否有景由轨道相位决定，无景时该场直接跳过并打印警告。
+//   Sentinel-2：7 天是实际参与合成的时间跨度。光学重访 5 天，只给 5 天常常一景都落不进来；
+//               7 天是"至少含两个过境相位"的下限，更长的窗口会让退水期的干燥地表进入峰值并集。
+//               窗口内观测仍少时由 4.15 的覆盖质控标记（LOW_S2_COVER / NO_OPTICAL）识别。
+// 标签语义 = "事件后 N 天内水体的峰值并集"（S1 5 天、S2 7 天）。窗口长度是标签的一部分，
+//   面积数字只在同一窗口内可比；S1 与 S2 的跨度不同，两者的覆盖数字也不能相互折算。
+var S1_POST_PAD_DAYS = 5;    // S1 后窗搜索跨度（天）
+var S2_POST_PAD_DAYS = 7;    // S2 后窗跨度（天），个别事件可用 s2PostEnd 改窗口
 
 // ---- S2 光学合成口径 ----
 //  做法是"逐景先算指数 → 再在时间维取统计量"：
@@ -53,10 +62,12 @@ var S2_POST_PAD_DAYS = 18;   // S2 后窗跨度（天），个别事件用 s2Pos
 //  不采用"先合成波段再算指数"（无论波段取中值还是最大值）：那样得到的是由各波段拼出来的
 //  虚拟景的指数，不对应任何一天的真实观测；且波段最大值口径不单调——最亮的绿波段与最强的
 //  短波红外可能来自不同日期，拼出的像元并不存在。
-//  注意：口径一变，导出的 MNDWI / NDVI 特征含义随之改变（最大值而非典型值），不同口径的样本
-//        不能混用；summary 里的 s2_index_stat 记录了本次口径。
+//  注意：口径一变，导出的 MNDWI 特征含义随之改变（最大值而非典型值），不同口径的样本
+//        不能混用；summary 里的 s2_index_stat 记录了本次口径。NDVI 不受本变量影响，
+//        恒为逐景中位（见下）。
 //  S2_Valid 与 S2_INDEX_STAT 已解耦（见 4.5 节）：有效覆盖恒取"窗口内至少一次有效观测"，
 //        切到 'median' 时不会顺带收紧覆盖。
+//  NDVI 已与 MNDWI 解耦（见 4.5 节）：NDVI 恒取逐景中位，本变量只控制 MNDWI。
 var S2_INDEX_STAT = 'max';
 
 // ---- S2 光学覆盖质控阈值 ----
@@ -77,8 +88,8 @@ var S1_FILL_DB = -50;
 // 说明：以下均为参考初值，需按研究区轨道/入射角/地物类型用人工样本重新标定。
 var VV_PRE_NONWATER_TH = -15;  // 事件前 VV > -15 dB 才视为非水
 var VH_PRE_NONWATER_TH = -23;  // 事件前 VH > -23 dB 才视为非水
-var VV_POST_WATER_TH = -16;    // 事件后 VV < -16 dB 才视为水体
-var VH_POST_WATER_TH = -22;    // 事件后 VH < -22 dB 才视为水体
+var VV_POST_WATER_TH = -15;    // 事件后 VV < -15 dB 才视为水体（与 VV_PRE_NONWATER_TH 同值）
+var VH_POST_WATER_TH = -23;    // 事件后 VH < -23 dB 才视为水体（与 VH_PRE_NONWATER_TH 同值）
 
 // ---- 去偏模式（背景参考化）----
 //  Sentinel-1 前后时相之间存在与洪水无关的系统性后向散射偏移（土壤湿度/物候/轨道几何）。
@@ -96,8 +107,10 @@ var DEBIAS_MODE = 'perImage';
 var DIAG = false;
 
 // ---- S2 后窗"越界尾段"诊断开关 ----
-//   只对"本场 S2 后窗伸进后面某场暴雨"的事件生效：当前 8 场里 1 场命中
-//   （Wuhan_2024_0621 的 S2 后窗伸进 06-28 的下一场暴雨）；日后出现新的相邻暴雨时会自动打印。
+//   只对"本场 S2 后窗伸进后面某场暴雨"的事件生效：当前 10 场里 2 场命中——
+//     2020_0628 的 S2 后窗止于 07-06 13:00，伸进 2020_0705（起 07-05 06:00）约 1.3 天；
+//     2024_0621 的 S2 后窗止于 06-29 07:00，伸进 2024_0628（起 06-28 03:00）约 1.2 天。
+//   这两处重叠是刻意的：不加 s2PostEnd 截断，让每场都拿满 7 天窗口。
 //   打开后每个命中的事件会多跑 1 次 5 波段 reduceRegion，用来回答"截掉重叠尾段会丢多少晴空观测"。
 //   不命中的事件零额外开销，所以正式全量跑也可以保持 true；不想看时置 false。
 var S2_TAIL_DIAG = true;
@@ -130,7 +143,8 @@ var SUMMARY_SELECTORS = [
   //   post_window_utc / post_days 表示「Sentinel-1 后窗口」；
   //   S2 的窗口单独存两列。
   's2_post_window_utc', 's2_post_days',
-  // 本次的光学合成口径（逐景算指数后取 max 还是 median），否则不同口径的结果无法区分。
+  // MNDWI 的光学合成口径（逐景算指数后取 max 还是 median），否则不同口径的结果无法区分。
+  //   NDVI 不受该列影响，恒为逐景中位。
   's2_index_stat',
   'area', 'rain_ref_mm', 'rainfall',
   's1_pre_count', 's1_post_count', 's2_source', 's2_count',
@@ -146,14 +160,17 @@ var SUMMARY_SELECTORS = [
 ];
 
 // ============================================================================
-// 2. 事件表（源数据 doc/2016_2025.docx 的 19 个暴雨时段，本表取其中 8 场）
-//   筛选依据：doc/2016_2025_事件报道汇编.md 第 2.3 节「影像可用性 × 致灾判定」——
-//     A 档（双源齐备：S1≥1 景、S2≥2 景）：2020_0628 / 2020_0705 / 2023_0719 / 2024_0628 / 2025_0522
-//     A′档（双源但 S2=1 景）：2021_0823 / 2025_0607
-//     B 档（SAR 单源）：2024_0621（汇编 #16，S2 在 L2A 为 0 景、L1C 仅 2 景）
-//   其余 11 场影像不足以支撑精度验证（汇编 2.3 节 B/C/D/E 档），不在本表内：
-//     2016_0601(D) 2016_0630(B) 2017_0405(E) 2017_0608(C) 2017_0824(C)
-//     2018_0518(D) 2018_0630(C) 2019_0620(C) 2021_0510(B) 2022_0627(E) 2023_0618(E)
+// 2. 事件表（源数据 doc/2016_2025.docx 的 19 个暴雨时段，本表取其中 10 场）
+//   筛选依据：doc/2016_2025_事件报道汇编.md 第 2.3 节「影像可用性 × 致灾判定」
+//     （锚点为事件结束时刻，S1 后 5 天 / S2 后 7 天）——
+//     A 档（双源齐备：S1≥1 景、S2≥2 景，且致灾为正样本）9 场：
+//       2019_0620 / 2020_0628 / 2020_0705 / 2021_0823 / 2023_0618 / 2023_0719 /
+//       2024_0628 / 2025_0522 / 2025_0607
+//     A′档（双源但 S2=1 景，且致灾为正样本）1 场：2024_0621
+//   其余 9 场不在本表内（汇编 2.3 节 C/D/E 档）：
+//     2016_0601(D) 2016_0630(C) 2017_0405(E) 2017_0608(E) 2017_0824(C)
+//     2018_0518(C) 2018_0630(C) 2021_0510(C) 2022_0627(E)
+//     其中 2022_0627 影像条件与 A 档等同，仅因致灾程度存疑归 E，未收。
 //   ⚠ 顺序必须按时间升序：尾段诊断里 `tailHits[0]` 取的是「最近的一场」（见 4.5b）。
 // ----------------------------------------------------------------------------
 // 字段说明：
@@ -170,14 +187,24 @@ var SUMMARY_SELECTORS = [
 //             不写则按下面规则自动推导：
 //               preEnd   = 事件开始 - PRE_GAP_DAYS
 //               preStart = preEnd - PRE_WINDOW_DAYS
-//               S1 后窗  = 事件结束 ~ 事件结束 + S1_POST_PAD_DAYS(18)   ← 只做搜索，合成见 post8
-//               S2 后窗  = 事件结束 ~ 事件结束 + S2_POST_PAD_DAYS(18)   ← 18 天，指数取逐景 max
-//               s2PostEnd 可用于**单场**收窄 S2 后窗：当下一场暴雨落在本场后窗内时（见
-//               Wuhan_2020_0628 / Wuhan_2025_0522 两条），可截到下一场开始之前，
-//               否则 max 会把下一场的水算到本场头上。是否截断要看本场截后还剩多少晴空观测：
-//               Wuhan_2024_0621 因窗内晴空景极少而保留默认 18 天，越界自检会持续命中一处。
+//               S1 后窗  = 事件结束 ~ 事件结束 + S1_POST_PAD_DAYS(5)    ← 只做搜索，合成见 post8
+//               S2 后窗  = 事件结束 ~ 事件结束 + S2_POST_PAD_DAYS(7)    ← 指数取逐景 max
+//               s2PostEnd 可用于**单场**改写 S2 后窗（比默认更宽或更窄均可）；本版 10 场未使用，
+//               全部按默认 7 天。默认 7 天会让 2020_0628、2024_0621 的 S2 后窗伸进下一场暴雨，
+//               越界自检会报 2 处，属预期，见 4.5b。
 // ============================================================================
 var EVENTS = [
+  {
+    // 影像条件（汇编 2.3 节 #8）：S1 5 天窗 2 景（06-25 18:27×2）；
+    //   S2 7 天窗 [L2A] 06-22 11:19×2、06-24 11:09×5、06-27 11:19×4，双源齐备。
+    name: 'Wuhan_2019_0620',
+    year: 2019,
+    start: '2019-06-20 19:00',
+    end: '2019-06-21 07:00',
+    area: '全市，蔡甸最大',
+    rain: '24小时平均150 mm；蔡甸玉贤站208 mm',
+    rainRefMM: 208
+  },
   {
     name: 'Wuhan_2020_0628',
     year: 2020,
@@ -185,13 +212,7 @@ var EVENTS = [
     end: '2020-06-29 13:00',
     area: '全市，洪山区第二师范站最大',
     rain: '24小时最大165.9 mm；洪山第二师范站231.6 mm（28日8时–29日13时）',
-    rainRefMM: 231.6,
-    // 下一场暴雨 Wuhan_2020_0705 于 07-05 06:00 开始，而默认 S2 后窗会延到 07-17；
-    //   逐景 max 会把 0705 那场的水算进本场（同一批像元被两个事件重复打上洪涝标签），
-    //   故把 S2 后窗截到下一场开始之前（约 5.5 天）。
-    //   副作用：观测变少、S2 有效覆盖可能偏低（无 S2 的 SAR 候选会落入 Medium Flood）；
-    //   核对本行的 s2_count / s2_valid_px 时，若覆盖过低需单独处理本场。
-    s2PostEnd: '2020-07-05 00:00'
+    rainRefMM: 231.6
   },
   {
     name: 'Wuhan_2020_0705',
@@ -202,10 +223,7 @@ var EVENTS = [
     // 雨量取 435.4 mm（汇编 4.4 表与中新网 2020-07-06 原文），24 小时口径 = 5 日 8 时–6 日 8 时。
     //   仅作参考文本，不参与窗口与标签计算。
     rain: '江夏乌龙泉435.4 mm（单日历史极值）；最大小时88.3 mm',
-    rainRefMM: 435.4,
-    // 6月28–29日刚下过一场暴雨，基线窗口往前挪，避免把上一场洪水当背景
-    preStart: '2020-05-25 00:00',
-    preEnd: '2020-06-15 00:00'
+    rainRefMM: 435.4
   },
   {
     name: 'Wuhan_2021_0823',
@@ -217,6 +235,17 @@ var EVENTS = [
     rainRefMM: 143.6
   },
   {
+    // 影像条件（汇编 2.3 节 #14）：S1 5 天窗 2 景（06-23 18:19×2）；
+    //   S2 7 天窗 [L2A] 06-21 11:19×2，双源齐备（S2 共 2 景，压 A 档下限）。
+    name: 'Wuhan_2023_0618',
+    year: 2023,
+    start: '2023-06-18 18:00',
+    end: '2023-06-19 06:00',
+    area: '江夏区',
+    rain: '舒安站224 mm；最大小时64 mm',
+    rainRefMM: 224
+  },
+  {
     name: 'Wuhan_2023_0719',
     year: 2023,
     start: '2023-07-19 12:00',
@@ -226,38 +255,31 @@ var EVENTS = [
     rainRefMM: 162.3
   },
   {
-    // 6 月双峰暴雨的第一场。与下一场 Wuhan_2024_0628（06-28 03:00 起）相隔 7 天。
-    // 影像条件：5 天窗内 S1 2 景（06-22 18:27×1、06-22 18:28×1）；S2 在 L2A 上为 0 景、
-    //   L1C 仅 06-25 11:19×2，属 SAR 单源事件，光学交叉验证不足。
-    // 窗口：S2 后窗用默认 18 天（06-21 07:00 ~ 07-09 07:00，北京时），会越过 06-28 的下一场暴雨
-    //   约 11 天。启动时的越界自检会命中这一处，属已知情况，未做 s2PostEnd 截断——
-    //   该场 06-22~06-27 的晴空景本就极少，截到 06-28 前会退化到几乎无光学观测。
-    //   由此带来的口径影响：06-28 之后同一批像元可能同时进入本场与下一场的 S2 逐景 max，
-    //   两场不得跨入训练/验证划分的两侧，也不得按场次面积相加。
+    // 影像条件（汇编 2.3 节 #16，A′ 档）：S1 5 天窗 2 景（06-22 18:27×1、06-22 18:28×1）；
+    //   S2 7 天窗 [L2A] 仅 06-27 11:09×1，[L1C] 06-25 11:19×2、06-27 11:09×2。
+    //   本场走 L2A 时只有 1 景，光学验证样本量不足，按 A′ 档收；S2 后窗默认 7 天
+    //   （止于 06-29 07:00）会伸进 06-28 那一场约 1.2 天，越界自检会报出，属预期。
+    //   与 2024_0628 不得分处训练/验证两侧，面积也不得按场次相加。
     name: 'Wuhan_2024_0621',
     year: 2024,
     start: '2024-06-21 07:00',
     end: '2024-06-22 07:00',
     area: '黄陂、东西湖、蔡甸、江夏、经开区',
-    rain: '多个区24小时累计超100 mm',
-    rainRefMM: 100
+    // 雨量取汇编 2.1 判定表 #16 行的最新口径：全市 11 站大暴雨、119 站暴雨，
+    //   东西湖长青街 137.9 mm（气象局另一口径 143.5 mm）。仅作参考文本，不参与计算。
+    rain: '11站大暴雨、119站暴雨；东西湖长青街137.9 mm（气象局口径143.5 mm）',
+    rainRefMM: 137.9
   },
   {
-    // 6 月双峰暴雨的第二场，距首场 7 天。
-    // 影像条件：5 天窗内 S1 2 景（06-29 18:19×2）；S2 [L2A] 06-30 11:19×3、07-02 11:09×2，
-    //   [L1C] 06-30 11:19×4、07-02 11:09×2，双源齐备。
+    // 影像条件（汇编 2.3 节 #17）：S1 5 天窗 2 景（06-29 18:19×2）；
+    //   S2 7 天窗 [L2A] 06-30 11:19×3、07-02 11:09×2，[L1C] 06-30 11:19×4、07-02 11:09×2，双源齐备。
     name: 'Wuhan_2024_0628',
     year: 2024,
     start: '2024-06-28 03:00',
     end: '2024-06-28 12:00',
     area: '东西湖（长青街站）',
     rain: '东西湖长青街站147.8 mm',
-    rainRefMM: 147.8,
-    // 前窗不按默认（06-23 03:00 ~ 06-25 03:00 左右）取，而是整体挪到 05-20 ~ 06-10：
-    //   06-21~22 刚下过一场暴雨（上一场 Wuhan_2024_0621），默认前窗会落在退水后的积水期，
-    //   把首场残留水面当成参考期基线。显式指定可保证参考期确实无洪涝。
-    preStart: '2024-05-20 00:00',
-    preEnd: '2024-06-10 00:00'
+    rainRefMM: 147.8
   },
   {
     name: 'Wuhan_2025_0522',
@@ -266,14 +288,7 @@ var EVENTS = [
     end: '2025-05-22 16:00',
     area: '洪山区（理工大学站）',
     rain: '洪山理工大学站189 mm',
-    rainRefMM: 189,
-    // S2 后窗若用默认 18 天（止于 2025-06-09），会伸进 06-07 00:00（北京时）起爆的第二场暴雨
-    //   2.7 天 —— 逐景 max 会把后一场的水并进本场标签。
-    //   已按越界尾段诊断（4.5b）确认：尾段没有提供新的晴空观测，截掉不会让本场失去光学证据。
-    //   代价与连带检查：06-07 的 4 景退出本场标签；它们也不属于 `Wuhan_2025_0607` 的后窗
-    //   （那场从事件结束 06-09 起算），所以不会让另一场丢观测。
-    //   截断后越界自检不再命中本场，尾段诊断也不再触发。
-    s2PostEnd: '2025-06-07 00:00'
+    rainRefMM: 189
   },
   {
     name: 'Wuhan_2025_0607',
@@ -285,10 +300,7 @@ var EVENTS = [
     //   rainRefMM 取 185.1。117.2 mm 属 6/21 另一场，不是本场数值。
     //   仅作参考文本：窗口（06-07 00:00 → 06-09 00:00）、影像与标签都不受雨量文本影响。
     rain: '新洲邾城185.1 mm；黄陂石门309.8 mm（6月7日7时–8日7时）',
-    rainRefMM: 185.1,
-    // 5月22日刚下过一场暴雨，基线窗口往前挪
-    preStart: '2025-04-25 00:00',
-    preEnd: '2025-05-15 00:00'
+    rainRefMM: 185.1
   },
   // --------------------------------------------------------------------------
   // "零暴雨"对照事件（isControl）——只回答一个问题：
@@ -313,14 +325,14 @@ var EVENTS = [
     rainRefMM: null
   },
   {
-    // 窗口止于 2023-06-12，避开 06-18 的暴雨（那场 06-18 18:00 起）
+    // 5 天窗止于 2023-05-30，与 06-18 的暴雨相隔近 20 天
     name: 'Wuhan_2023_0525_CTRL',
     year: 2023,
     isControl: true,
     start: '2023-05-25 00:00',
     end: '2023-05-25 02:00',
     area: '对照：全市（无暴雨窗口）',
-    rain: '（对照事件：非暴雨期；S2 后窗止于 06-12，避开 06-18 暴雨）',
+    rain: '（对照事件：非暴雨期；S2 后窗止于 05-30，与 06-18 暴雨相距近 20 天）',
     rainRefMM: null
   }
 ];
@@ -328,7 +340,7 @@ var EVENTS = [
 // 只跑部分时段：null = 跑 EVENTS 全部（自动排除 isControl 对照事件）；
 // 要单独复核某一两场时，临时把下面这行换成数组（改完记得改回来），例如：
 //     var RUN_EVENT_NAMES = ['Wuhan_2025_0522'];
-var RUN_EVENT_NAMES = null;         // ← 全量运行：本版 EVENTS 里 8 个时段全跑
+var RUN_EVENT_NAMES = null;         // ← 全量运行：本版 EVENTS 里 10 个暴雨时段全跑
 
 // Map 上显示哪个时段的结果（必须是 EVENTS 里的 name）
 //   注意这里是字符串，不是数组（数组会让 name === 判断永远为 false，只能靠 fallback）
@@ -375,10 +387,10 @@ function dropFill(im) {
 }
 
 // 计算某个事件的“事件前基线窗口”和“事件后窗口”
-//  后窗口拆成 S1 / S2 两个，各自有独立的结束时间：
-//    S1：事件结束 ~ 事件结束 + S1_POST_PAD_DAYS(18)  —— 只是搜索窗口，实际合成 = 最早一景之后 8 天（见 post8）
-//    S2：事件结束 ~ 事件结束 + S2_POST_PAD_DAYS(18)  —— 覆盖优先，"退水稀释"由逐景 max 口径解决
-//  两者诉求相反：S1 受重访周期限制（窗口过短会影像不足），S2 受云量与退水限制（窗口过短会缺晴空观测）。
+//  后窗口拆成 S1 / S2 两个，各自有独立的结束时间，本版 S1 取 5 天、S2 取 7 天：
+//    S1：事件结束 ~ 事件结束 + S1_POST_PAD_DAYS(5)  —— 只是搜索窗口，实际合成 = 最早一景之后 8 天（见 post8）
+//    S2：事件结束 ~ 事件结束 + S2_POST_PAD_DAYS(7) —— "退水稀释"由逐景 max 口径解决
+//  S2 比 S1 长两天，是因为光学要凑到至少两个过境相位；两个跨度不同，覆盖数字不可相互折算。
 function eventWindows(ev) {
   var startUTC = bjToUTC(ev.start);
   var endUTC = bjToUTC(ev.end);
@@ -446,7 +458,7 @@ function summaryBase(ev, w, avail, s2Source) {
     post_window_utc: w.s1PostStartStr + ' ~ ' + w.s1PostEndStr,
     pre_days: w.preDays,
     post_days: w.s1PostDays,
-    // Sentinel-2 后窗 = S2_POST_PAD_DAYS(18) 天（个别事件用 s2PostEnd 收窄），单独记两列
+    // Sentinel-2 后窗 = S2_POST_PAD_DAYS(7) 天（个别事件可用 s2PostEnd 改写），单独记两列
     s2_post_window_utc: w.s2PostStartStr + ' ~ ' + w.s2PostEndStr,
     s2_post_days: w.s2PostDays,
     // 光学合成口径，便于跨口径区分
@@ -494,7 +506,7 @@ function buildEvent(ev) {
   }
 
   var s1preCol = getS1Collection(w.preStart, w.preEnd);
-  // S1 用 18 天搜索窗口（与 S2 后窗独立）
+  // S1 用 5 天搜索窗口（S2 后窗为 7 天，两者结束时间也可各自显式指定）
   var s1postCol = getS1Collection(w.s1PostStart, w.s1PostEnd);
 
   // ----------------------------------------------------------
@@ -524,7 +536,7 @@ function buildEvent(ev) {
   function getS2Collection(id, useScl) {
     return ee.ImageCollection(id)
       .filterBounds(roi)
-      // 只取事件结束后 S2_POST_PAD_DAYS(18) 天（个别事件由 s2PostEnd 收窄）：
+      // 只取事件结束后 S2_POST_PAD_DAYS(7) 天（个别事件可用 s2PostEnd 改写）：
       //   云量过滤与云掩膜都在这里做，保证后续 s2IdxCol 只处理有效观测。
       .filterDate(w.s2PostStart, w.s2PostEnd)
       .filter(ee.Filter.lte('CLOUDY_PIXEL_PERCENTAGE', S2_MAX_CLOUD))
@@ -596,10 +608,10 @@ function buildEvent(ev) {
   print('影像窗口(UTC): 事件前 ' + w.preStartStr + ' ~ ' + w.preEndStr
     + '（' + w.preDays + '天）');
   print('  S1 后窗 ' + w.s1PostStartStr + ' ~ ' + w.s1PostEndStr
-    + '（' + w.s1PostDays + '天，搜索窗口；实际合成 = 最早 S1 之后 8 天）');
+    + '（' + w.s1PostDays + '天，搜索窗口；实际合成 = 窗口内最早 S1 之后 8 天，受窗口封顶）');
   print('  S2 后窗 ' + w.s2PostStartStr + ' ~ ' + w.s2PostEndStr
     + '（' + w.s2PostDays + '天；常规 ' + S2_POST_PAD_DAYS
-    + ' 天，被截断/合并的事件按事件表取值；光学口径 = 逐景指数取 '
+    + ' 天，被 s2PostEnd 改写的事件按事件表取值；光学口径 = 逐景指数取 '
     + S2_INDEX_STAT + '）');
   print('数据可用性:', avail);
   print('S2 数据源: ' + s2Source);
@@ -626,7 +638,7 @@ function buildEvent(ev) {
     print('⚠ ' + ev.name + '：后窗口内有 ' + avail.s1_post_count
       + ' 景 S1，但全部早于/等于事件结束 → 后时相不代表洪水状态，'
       + '该时段伪标签不可靠。');
-    print('   建议：为该事件手工指定 postEnd（事件结束后 12~18 天），'
+    print('   建议：为该事件手工指定 postStart/postEnd（把搜索窗挪到事件结束之后），'
       + '或增大 S1_POST_PAD_DAYS。');
   }
 
@@ -651,7 +663,9 @@ function buildEvent(ev) {
   var vv_pre = s1_pre.select('VV').rename('VV_pre');
   var vh_pre = s1_pre.select('VH').rename('VH_pre');
 
-  // 事件后最早 8 天：跨 orbit 40 与 113 两条轨道，掩膜取并集才能盖满研究区
+  // 后时相合成跨度：从后窗内最早一景起算 8 天，跨 orbit 40 与 113 两条轨道，掩膜取并集才能盖满研究区。
+  //   数据源是 5 天搜索窗内的集合，所以 8 天在此被窗口本身封顶，实际跨度 = 窗口内剩余的天数，
+  //   即"窗口里有几景就用几景"，不会取到窗口之外的数据。
   var t0 = ee.Date(s1postCol.aggregate_min('system:time_start'));
   var post8 = s1postCol
     .filterDate(t0, t0.advance(8, 'day'))
@@ -754,8 +768,9 @@ function buildEvent(ev) {
       .addBands(valid.rename('S2_Valid'));
   });
 
-  // 指数（NDVI / MNDWI）按 S2_INDEX_STAT 取时间维统计量；S2_Valid 不参与该统计量。
-  //   （s2Idx 里仍带一条 S2_Valid 带，但它已不再被使用，有效性统一走下面的 max 口径。）
+  // MNDWI 按 S2_INDEX_STAT 取时间维统计量；S2_Valid 不参与该统计量。
+  //   （s2Idx 里仍带一条 S2_Valid 带，该带不参与指数统计量，有效性统一走下面的 max 口径。）
+  //   NDVI 不走这里、单独取逐景中位（见下），因此 S2_INDEX_STAT 只作用于 MNDWI。
   var s2Idx = ((S2_INDEX_STAT === 'median') ? s2IdxCol.median() : s2IdxCol.max())
     .clip(roi);
 
@@ -766,8 +781,25 @@ function buildEvent(ev) {
   //   于是 S2_INDEX_STAT='median' 的对照会同时改变"口径"和"覆盖"两个变量，无法归因。
   //   恒取 max 之后：无论统计量切到哪一档，s2_valid_px 与 Medium 两类都保持一致。
   var s2Valid = s2IdxCol.select('S2_Valid').max().unmask(0).gt(0).rename('S2_Valid');
-  var ndvi = s2Idx.select('NDVI').rename('NDVI');
+  // NDVI 与 MNDWI 解耦：NDVI 取窗口内逐景中位，MNDWI 仍走上面的 s2Idx（S2_INDEX_STAT）。
+  //   若两者同用 max，植被淹没分支的 ndvi 会被窗口内最绿的一景抬高，
+  //   使 opticalFloodVeg 的条件更容易满足、High Flood 虚涨。
+  var ndvi = s2IdxCol.select('NDVI').median().clip(roi).rename('NDVI');
   var mndwi = s2Idx.select('MNDWI').rename('MNDWI');
+
+  // 后时相真彩色合成（B4/B3/B2 逐波段 median），只用于 Map 目视
+  //   数据源 s2Col：已经过整景云量筛与 maskS2 掩膜，与上面两个指数的空间掩膜同源。
+  //   取 median 而不是 S2_INDEX_STAT 的 max：彩色图要的是窗口内的典型地表，
+  //   逐景最大会把云边与水面提亮成一片高反，反而看不清洪泛范围。
+  //   像元在某一景被云掩掉时该景无值，median 自动只用有值的景；全被掩掉则透明。
+  //   窗内 S2 一景都没有时 s2Col 为空集合，median() 得不到波段会让 addLayer 报错，
+  //   故先给一张全透明的三波段空图兜底（三波段才能对上 addLayer 的 bands 参数）。
+  var s2TrueColor = ee.Image.constant([0, 0, 0]).rename(['R', 'G', 'B'])
+    .mask(ee.Image(0));
+  if (avail.s2_sr_count > 0 || avail.s2_l1c_count > 0) {
+    s2TrueColor = s2Col.select(['B4', 'B3', 'B2']).median().clip(roi)
+      .rename(['R', 'G', 'B']);
+  }
 
   // ----------------------------------------------------------
   // 4.5b S2 后窗"越界尾段"的晴空贡献诊断（只对与后一场暴雨重叠的事件跑）
@@ -826,8 +858,14 @@ function buildEvent(ev) {
 
   var opticalFlood = mndwi.gt(MNDWI_THRESHOLD).unmask(0).and(s2Valid)
     .rename('Optical_Flood');
-  var opticalNonWater = mndwi.lt(0).unmask(0).and(s2Valid)
-    .rename('Optical_NonWater');
+  // 植被覆盖区淹没的光学分支（只在 High Flood 里用，见 4.7）
+  //   与 opticalFlood 互斥（一个 > MNDWI_THRESHOLD，一个 ≤），合起来覆盖"光学上像水"的全部情形。
+  //   注意：DIAG 分支的 sensCommon 仍用 opticalFlood，不跟着放宽，否则诊断表与历史不可比。
+  var opticalFloodVeg = mndwi.lte(MNDWI_THRESHOLD)
+    .and(ndvi.gte(NDVI_VEG_FLOOD_TH))
+    .unmask(0).and(s2Valid)
+    .rename('Optical_Flood_Veg');
+  var opticalFloodUsed = opticalFlood.or(opticalFloodVeg);
 
   // 口径提醒：逐景取 max 之后 MNDWI 整体上移，"非水体"（MNDWI < 0）这一条件更难满足，
   //   负样本（尤其 High Non-Flood）会明显减少——那些"窗口内出现过水体信号"的像元会退出训练集，
@@ -851,7 +889,7 @@ function buildEvent(ev) {
   // 4.7 伪标签：High / Medium Flood
   // ----------------------------------------------------------
   var highConfidenceFlood = sarFlood01
-    .and(opticalFlood)
+    .and(opticalFloodUsed)   // 由 opticalFlood 放宽为 opticalFlood ∨ opticalFloodVeg
     .and(nonPermanentWater)
     .and(lowSlope)
     .rename('HighConfidenceFlood');
@@ -867,6 +905,10 @@ function buildEvent(ev) {
 
   // ----------------------------------------------------------
   // 4.8 SAR 稳定区（相对全 ROI 差值中位数 ± tolerance）
+  //   本区产出 vvMedian / vhMedian / sarStable01，只作诊断输出（`return` 里的
+  //   sarStable 键、以及在面板外自查"稳定像元占比"时使用），不参与标签判定。
+  //   语义注意：|vv_diff − 中位| < 1.5 筛的是"这一景没采到洪峰"，与"没被淹"只是相关
+  //   不是因果（S1 重访 12 天、洪水持续 2–5 天），不宜当作非洪涝判据。
   // ----------------------------------------------------------
   var vvMedian = ee.Number(
     vv_diff.updateMask(s1Valid).reduceRegion({
@@ -895,22 +937,54 @@ function buildEvent(ev) {
 
   // ----------------------------------------------------------
   // 4.9 伪标签：High / Medium Non-Flood（与洪水类互斥）
+  //   负类判据是两条互不约束的**绝对量级**路径，取「或」：
+  //     pathPreWater     = 事件前已在 VV/VH 水体量级（本来就不是"新增洪涝"）
+  //     pathPostNotWater = 事件后在 VV/VH 非水体量级（没到水体量级就不是洪涝）
+  //   不用 sarStable01 的理由：|vv_diff − 中位| < 1.5 筛的是"这一景没采到洪峰"，
+  //   不是"没被淹"，与洪涝与否只是相关不是因果；按它判负类会把变化很大但都不成水
+  //   的像元（如 vv_pre=−5 → vv_post=−10、vv_pre=−18 → vv_post=−22）排除在负类外。
+  //   阈值：两条路径各修一条轴，交叉引用对侧常量——
+  //     pathPreWater     VV 用 VV_PRE_NONWATER_TH(-15)、VH 用 VH_POST_WATER_TH(-23)
+  //     pathPostNotWater VV 用 VV_POST_WATER_TH(-15)、VH 用 VH_PRE_NONWATER_TH(-23)
+  //   两侧同为 −15 / −23，故正负在两条轴上严格互补：
+  //     pathPreWater    要 vv_pre  < −15，sarFlood01 要 vv_pre  > −15 → 互斥
+  //     pathPostNotWater 要 vv_post_c > −15，sarFlood01 要 vv_post_c < −15 → 互斥
+  //   口径：pre 侧用 raw（vv_pre 无去偏版本，去偏只作用于 post 侧），
+  //   post 侧用 vv_post_c / vh_post_c（与正类 sarFlood01 同源）。
+  //   注意交叉引用：若只改一侧常量，两条路径的配对会重新分叉。
   // ----------------------------------------------------------
-  var highConfidenceNonFlood = sarStable01
-    .and(s2Valid)
-    .and(opticalNonWater)
+  var pathPreWater = vv_pre.lt(VV_PRE_NONWATER_TH)
+    .and(vh_pre.lt(VH_POST_WATER_TH));
+  var pathPostNotWater = vv_post_c.gt(VV_POST_WATER_TH)
+    .and(vh_post_c.gt(VH_PRE_NONWATER_TH));
+
+  // 负类 SAR 核：两条路径取或，且必须有 S1 观测（绝对量级判定离不开 SAR）。
+  var negSarCore = pathPreWater.or(pathPostNotWater).unmask(0).and(s1Valid);
+
+  // High Non-Flood 的光学项与 SAR 路径配对（不再与 SAR 项并列取"且"）：
+  //   pathPreWater     → 光学也判水（MNDWI > 0.2）："事件前就是水面"两套传感器一致；
+  //   pathPostNotWater → 光学也判干（MNDWI < 0.2）："事件后未成水"两套传感器一致。
+  //   post 侧门槛是 MNDWI < 0.2（= MNDWI_THRESHOLD），与 pre 侧的 MNDWI > 0.2 在光学轴上互补。
+  //   mndwi 只在 s2Valid 内有意义，故先 updateMask(s2Valid) 再判，
+  //   最后统一 unmask(0).and(s2Valid)：无 S2 处直接判否，交给 Medium 列承载。
+  var mndwiW = mndwi.updateMask(s2Valid);
+  var highNonFloodOptical = pathPreWater.and(mndwiW.gt(MNDWI_THRESHOLD))
+    .or(pathPostNotWater.and(mndwiW.lt(MNDWI_THRESHOLD)))
+    .unmask(0).and(s2Valid);
+
+  // 与正类互斥由 negSarCore / highNonFloodOptical 的构造保证，不需要额外的 .not()：
+  //   highFlood01 / mediumFlood01 都由 sarFlood01 再加条件得到（⊂ sarFlood01），
+  //   而 sarFlood01 与 negSarCore 在 VV 两条轴上以同一常量严格互补。
+  //   调阈值后的最终兜底仍在下面的 anyFlood01.not()。
+  var highConfidenceNonFlood = negSarCore
+    .and(highNonFloodOptical)
     .and(nonPermanentWater)
-    .and(sarFlood01.not())
-    .and(highFlood01.not())
-    .and(mediumFlood01.not())
     .rename('HighConfidenceNonFlood');
 
-  var mediumConfidenceNonFlood = sarStable01
+  // Medium Non-Flood 不含任何光学项（它的定义就是"窗口内无 S2"）。
+  var mediumConfidenceNonFlood = negSarCore
     .and(s2Valid.not())
     .and(nonPermanentWater)
-    .and(sarFlood01.not())
-    .and(highFlood01.not())
-    .and(mediumFlood01.not())
     .rename('MediumConfidenceNonFlood');
 
   if (NONFLOOD_REQUIRE_LOWSLOPE) {
@@ -1207,9 +1281,14 @@ function buildEvent(ev) {
     sarFlood: sarFlood,
     sarStable: sarStable01,
     mndwi: mndwi,
+    permanentWater: permanentWater,
     s2Valid: s2Valid,
     s1_pre: s1_pre,
-    s1_post: s1_post
+    s1_post: s1_post,
+    // 逐景去偏后的后时相合成：与 vv_post_c 同源（DEBIAS_MODE='perImage' 时
+    // 直接就是它的来源），用于在 Map 上与 sarFlood 对照查看去偏效果。
+    s1_post_c: postCorr.clip(roi),
+    s2TrueColor: s2TrueColor
   };
 }
 
@@ -1286,7 +1365,7 @@ if (RUN_EVENT_NAMES !== null) {
   });
   print('仅运行指定时段:', RUN_EVENT_NAMES);
 } else {
-  // 全量运行 = 只跑暴雨事件（本版 8 场）；对照事件（isControl）必须点名才跑，
+  // 全量运行 = 只跑暴雨事件（本版 10 场）；对照事件（isControl）必须点名才跑，
   //   否则它们会混进汇总表、把"训练候选/仅验证"的划分搅乱。
   EVENTS_TO_RUN = EVENTS.filter(function (ev) { return !ev.isControl; });
   print('全量运行：暴雨事件 ' + EVENTS_TO_RUN.length + ' 场（对照事件需在 RUN_EVENT_NAMES 里点名）');
@@ -1320,41 +1399,100 @@ print('每时段汇总表:', summaryFC);
 
 // ============================================================================
 // 6. 显示
-//   只显示 VIEW_EVENT_NAME 指定的那一个时段，避免 7×9 个图层堆满 Map。
+//   Map 面板上挂一个事件选择框，切换时重绘该时段的全部图层。
+//   各时段的影像对象在 results 里已构造完毕，切换只重挂图层，
+//   不重新 reduceRegion，切一次是毫秒级。
+//   只列未跳过的时段；被跳过的时段没有可用影像，不进选择框。
 // ============================================================================
-var viewOut = null;
-results.forEach(function (r) {
-  if (r.name === VIEW_EVENT_NAME && !r.skipped) {
-    viewOut = r;
-  }
-});
-if (!viewOut) {
-  for (var i = 0; i < results.length; i++) {
-    if (!results[i].skipped) { viewOut = results[i]; break; }
-  }
+var viewable = results.filter(function (r) { return !r.skipped; });
+
+// 把一个时段的全部图层挂到 Map 上（12 层）
+//   四类标签与 Final Label 默认关闭：它们是不透明的分类色块，
+//   一叠上去就把底下的影像盖住，先看影像、需要核对分类时再在图层面板勾开。
+function addEventLayers(out) {
+  Map.addLayer(out.highConfidenceFlood.selfMask(),
+    {palette: ['blue']}, out.name + ' High Flood', false);
+  Map.addLayer(out.mediumConfidenceFlood.selfMask(),
+    {palette: ['orange']}, out.name + ' Medium Flood', false);
+  Map.addLayer(out.highConfidenceNonFlood.selfMask(),
+    {palette: ['green']}, out.name + ' High Non-Flood', false);
+  Map.addLayer(out.mediumConfidenceNonFlood.selfMask(),
+    {palette: ['darkgreen']}, out.name + ' Medium Non-Flood', false);
+  Map.addLayer(out.label,
+    {min: 0, max: 1, palette: ['white', 'blue']},
+    out.name + ' Final Label', false);
+  Map.addLayer(out.s1_pre, {bands: ['VV'], min: -20, max: 0},
+    out.name + ' S1 Pre VV（原始）');
+  Map.addLayer(out.s1_post, {bands: ['VV'], min: -20, max: 0},
+    out.name + ' S1 Post VV（原始）');
+  // 去偏后的后时相：每景已扣除相对前窗的中位偏移，跨轨道背景差异被拉平。
+  // 与上面「原始」层的灰度含义不同（那是绝对后向散射），
+  // 因此同一 min/max 只是显示拉伸，不能靠亮度直接比两层的深浅。
+  Map.addLayer(out.s1_post_c, {bands: ['VV'], min: -20, max: 0},
+    out.name + ' S1 Post VV（去偏）');
+  // 后时相真彩色（B4/B3/B2 逐波段中位合成），掩膜与下面两层 S2 指数同源。
+  //   拉伸必须按原始像素值写：S2_SR_HARMONIZED（L2A）与 S2_HARMONIZED（L1C）
+  //   都是"反射率 ×10000"的整型量纲，GEE 的 min/max 直接作用在像素值上、不做折算，
+  //   所以成年地表反射率约 0.1~0.3 对应原始值 1000~3000。这里取 0~3000，
+  //   与判读台 validation_review_v1.js 的真彩色层一致。
+  //   写成 max: 0.3 会让几乎所有像元都超过上限、整幅饱和成白色。
+  //   放在 MNDWI 之下：指数层叠在彩色底图上看更容易判读。
+  Map.addLayer(out.s2TrueColor, {bands: ['R', 'G', 'B'], min: 0, max: 3000},
+    out.name + ' S2 真彩色（中位合成）');
+  Map.addLayer(out.mndwi, {min: -0.5, max: 0.8},
+    out.name + ' MNDWI');
+  // JRC 全球地表水 occurrence > PERMANENT_WATER_TH 的像元，
+  //   就是标签里被当作永久水体排除掉的那部分，单独叠一层便于核对。
+  Map.addLayer(out.permanentWater.selfMask(),
+    {palette: ['purple']}, out.name + ' 永久水体(JRC)');
+  Map.addLayer(out.samples, {}, out.name + ' Samples');
 }
 
-if (viewOut) {
-  Map.addLayer(viewOut.highConfidenceFlood.selfMask(),
-    {palette: ['blue']}, viewOut.name + ' High Flood');
-  Map.addLayer(viewOut.mediumConfidenceFlood.selfMask(),
-    {palette: ['orange']}, viewOut.name + ' Medium Flood');
-  Map.addLayer(viewOut.highConfidenceNonFlood.selfMask(),
-    {palette: ['green']}, viewOut.name + ' High Non-Flood');
-  Map.addLayer(viewOut.mediumConfidenceNonFlood.selfMask(),
-    {palette: ['darkgreen']}, viewOut.name + ' Medium Non-Flood');
-  Map.addLayer(viewOut.label,
-    {min: 0, max: 1, palette: ['white', 'blue']},
-    viewOut.name + ' Final Label');
-  Map.addLayer(viewOut.s1_pre, {bands: ['VV'], min: -20, max: 0},
-    viewOut.name + ' S1 Pre VV');
-  Map.addLayer(viewOut.s1_post, {bands: ['VV'], min: -20, max: 0},
-    viewOut.name + ' S1 Post VV');
-  Map.addLayer(viewOut.mndwi, {min: -0.5, max: 0.8},
-    viewOut.name + ' MNDWI');
-  Map.addLayer(viewOut.samples, {}, viewOut.name + ' Samples');
-} else {
+// 切换事件：清空 Map 后重挂。reset 会把手绘的几何与导入的资产一并清掉，
+// 每次都要把 Wuhan 边界补回去。
+function drawEvent(name) {
+  Map.layers().reset();
+  Map.addLayer(DEFAULT_ROI, {color: 'black'}, 'Wuhan');
+  var out = null;
+  for (var j = 0; j < viewable.length; j++) {
+    if (viewable[j].name === name) { out = viewable[j]; break; }
+  }
+  if (!out) {
+    print('⚠ 事件 ' + name + ' 没有可显示的影像。');
+    return;
+  }
+  addEventLayers(out);
+}
+
+if (viewable.length === 0) {
   print('⚠ 没有可用时段可以在 Map 上显示。');
+} else {
+  // 默认选中 VIEW_EVENT_NAME；该场被跳过时退回第一个可用时段
+  var defaultName = viewable[0].name;
+  for (var k = 0; k < viewable.length; k++) {
+    if (viewable[k].name === VIEW_EVENT_NAME) { defaultName = viewable[k].name; break; }
+  }
+
+  var picker = ui.Select({
+    items: viewable.map(function (r) { return r.name; }),
+    value: defaultName,
+    onChange: drawEvent,
+    style: {width: '200px'}
+  });
+
+  // Map.add() 把 widget 挂到 Code Editor 的地图面板上（左上角）。
+  //   不用 ui.root.widgets().get(1)：ui.root 在 Code Editor 里只有地图一个子项，
+  //   取第 2 个会得到 undefined，再 .add 就报 "Cannot read property 'add' of undefined"。
+  //   面板只在这里挂一次，drawEvent 里的 Map.layers().reset() 只清图层、不清它。
+  Map.add(ui.Panel({
+    widgets: [
+      ui.Label('显示事件', {fontWeight: 'bold', margin: '0 0 4px 0'}),
+      picker
+    ],
+    style: {position: 'top-left', padding: '6px 8px'}
+  }));
+
+  drawEvent(defaultName);
 }
 
 
