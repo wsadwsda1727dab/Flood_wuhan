@@ -768,11 +768,21 @@ function buildEvent(ev) {
       .addBands(valid.rename('S2_Valid'));
   });
 
+  // 空集合守卫：窗内一景 S2 都没有时，s2IdxCol 为空集合，
+  //   max() / median() 会返回"零波段"影像，随后的 select / rename / unmask / 归约都会因波段数不符报错
+  //   （与 4.5b 尾段诊断同一类报错）。此时按"无有效光学观测"处理：s2Valid 全 0，
+  //   MNDWI / NDVI 用全 0 单波段图占位，下游一律经 s2Valid 掩膜，等价于整幅无光学证据。
+  //   判据跟着上面选定的源走：被强制指定 L1C/L2A 时，只看该源在本窗内的景数。
+  var s2Any = (forcedS2 === 'L1C') ? (avail.s2_l1c_count > 0)
+    : (forcedS2 === 'L2A') ? (avail.s2_sr_count > 0)
+    : (avail.s2_sr_count > 0 || avail.s2_l1c_count > 0);
+
   // MNDWI 按 S2_INDEX_STAT 取时间维统计量；S2_Valid 不参与该统计量。
   //   （s2Idx 里仍带一条 S2_Valid 带，该带不参与指数统计量，有效性统一走下面的 max 口径。）
   //   NDVI 不走这里、单独取逐景中位（见下），因此 S2_INDEX_STAT 只作用于 MNDWI。
-  var s2Idx = ((S2_INDEX_STAT === 'median') ? s2IdxCol.median() : s2IdxCol.max())
-    .clip(roi);
+  var s2Idx = s2Any
+    ? ((S2_INDEX_STAT === 'median') ? s2IdxCol.median() : s2IdxCol.max()).clip(roi)
+    : ee.Image(0);
 
   // 有效覆盖与统计量解耦
   //   若直接 `s2Idx.select('S2_Valid')`，0/1 指示带会跟着一起被 median 折叠：
@@ -780,12 +790,20 @@ function buildEvent(ev) {
   //   覆盖率一掉，SAR 洪水候选就大批落入 Medium Flood（面积虚涨）、非洪涝类同步漂移，
   //   于是 S2_INDEX_STAT='median' 的对照会同时改变"口径"和"覆盖"两个变量，无法归因。
   //   恒取 max 之后：无论统计量切到哪一档，s2_valid_px 与 Medium 两类都保持一致。
-  var s2Valid = s2IdxCol.select('S2_Valid').max().unmask(0).gt(0).rename('S2_Valid');
+  //   （空集合时同样走上面的 s2Any 占位分支，s2Valid 全 0。）
+  var s2Valid = s2Any
+    ? s2IdxCol.select('S2_Valid').max().unmask(0).gt(0).rename('S2_Valid')
+    : ee.Image(0).rename('S2_Valid').gt(0);
   // NDVI 与 MNDWI 解耦：NDVI 取窗口内逐景中位，MNDWI 仍走上面的 s2Idx（S2_INDEX_STAT）。
   //   若两者同用 max，植被淹没分支的 ndvi 会被窗口内最绿的一景抬高，
   //   使 opticalFloodVeg 的条件更容易满足、High Flood 虚涨。
-  var ndvi = s2IdxCol.select('NDVI').median().clip(roi).rename('NDVI');
-  var mndwi = s2Idx.select('MNDWI').rename('MNDWI');
+  //   空集合时同样给全 0 单波段占位（下游都经 s2Valid 掩膜，占位值不会进入判定）
+  var ndvi = s2Any
+    ? s2IdxCol.select('NDVI').median().clip(roi).rename('NDVI')
+    : ee.Image(0).rename('NDVI');
+  var mndwi = s2Any
+    ? s2Idx.select('MNDWI').rename('MNDWI')
+    : ee.Image(0).rename('MNDWI');
 
   // 后时相真彩色合成（B4/B3/B2 逐波段 median），只用于 Map 目视
   //   数据源 s2Col：已经过整景云量筛与 maskS2 掩膜，与上面两个指数的空间掩膜同源。
@@ -796,7 +814,7 @@ function buildEvent(ev) {
   //   故先给一张全透明的三波段空图兜底（三波段才能对上 addLayer 的 bands 参数）。
   var s2TrueColor = ee.Image.constant([0, 0, 0]).rename(['R', 'G', 'B'])
     .mask(ee.Image(0));
-  if (avail.s2_sr_count > 0 || avail.s2_l1c_count > 0) {
+  if (s2Any) {
     s2TrueColor = s2Col.select(['B4', 'B3', 'B2']).median().clip(roi)
       .rename(['R', 'G', 'B']);
   }
@@ -819,10 +837,16 @@ function buildEvent(ev) {
       var tailCutJs = new Date(tailHit.startMs);       // 后一场暴雨起点（UTC）
       var tailHeadCol = s2Col.filterDate(w.s2PostStart, ee.Date(tailCutJs));
       var tailCol = s2Col.filterDate(ee.Date(tailCutJs), w.s2PostEnd);
-      var tailHeadValid = tailHeadCol.map(s2ValidBand).select('S2_Valid')
-        .max().unmask(0).gt(0);
-      var tailValid = tailCol.map(s2ValidBand).select('S2_Valid')
-        .max().unmask(0).gt(0);
+      // 空集合守卫：ImageCollection.max() 遇到空集合不抛错，而是返回一张"零波段"影像，
+      //   随后的 .unmask(0) 会因两侧波段数不等而报
+      //   "Image.unmask: If one image has no bands, the other must also have no bands. Got 0 and 1"。
+      //   尾段为空恰恰是"截断无损"的最理想情形（n_tail_excl = 0），必须先判集合大小再取 max。
+      var tailHeadValid = tailHeadCol.size().getInfo() > 0
+        ? tailHeadCol.map(s2ValidBand).select('S2_Valid').max().unmask(0).gt(0)
+        : ee.Image(0).rename('S2_Valid').gt(0);
+      var tailValid = tailCol.size().getInfo() > 0
+        ? tailCol.map(s2ValidBand).select('S2_Valid').max().unmask(0).gt(0)
+        : ee.Image(0).rename('S2_Valid').gt(0);
       var tailDiag = ee.Image.cat([
         s2Valid.toInt().rename('n_window'),                                 // 整窗并集
         tailHeadValid.toInt().rename('n_head'),                             // 截断后剩下的并集

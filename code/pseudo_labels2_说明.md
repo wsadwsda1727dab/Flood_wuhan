@@ -437,6 +437,8 @@ vh_post_c < VH_POST_WATER_TH (−23)     // 事件后为水
 
 `s2Valid`：**始终取 max**，即「窗口内至少一次有效观测」，与指数用哪个统计量无关。这一条是刻意的：早期写法让 0/1 指示带跟着 `median` 一起折叠，「至少 1 景有效」被悄悄变成「超过一半的景有效」，同一批影像的 S2 有效覆盖会凭空下降（实测某事件从 86.5% 掉到 34.5%），覆盖率一掉 SAR 洪水候选就大批落入 Medium Flood、面积虚涨，导致口径与覆盖两个变量同时变化、无法归因。
 
+**空集合守卫（必须保留）**：整段光学合成由 `s2Any` 保护，判据跟着已经选定的 `s2Col` 走——被 `ev.s2Source` 强制指定 `L1C` 时只看 `avail.s2_l1c_count`，强制指定 `L2A` 时只看 `avail.s2_sr_count`，自动选择时两者取或。窗内一景 S2 都没有时 `s2IdxCol` 是空集合，`max()` / `median()` **不抛错而是返回一张零波段影像**，随后任何 `select` / `rename` / `unmask` / 归约都会因波段数不符报错（与 8.6 尾段诊断同一类 `Got 0 and 1`）。因此 `s2Idx`、`s2Valid`、`ndvi`、`mndwi` 四个变量在 `s2Any` 为假时统一退化成 `ee.Image(0)` 占位：`s2Valid` 全 0，下游所有光学判定都经它掩膜，等价于「整幅无光学证据」——与 4.3 节那条「S2 后窗内没有可用影像」的警告语义一致（该情形只警告、不跳过事件）。
+
 光学掩膜（`opticalFlood` 与 `opticalFloodVeg` 在 MNDWI 轴上互补，合起来是「光学上像水」的全部情形）：
 
 | 变量 | 定义 | 用途 |
@@ -469,6 +471,10 @@ vh_post_c < VH_POST_WATER_TH (−23)     // 事件后为水
 - 明显偏大 → 不要改；要么保持现状，要么把两场合并为一场。
 
 `tailHits[0]` 取第一个命中项，依赖 `EVENTS` 按时间升序排列。
+
+**空集合守卫（必须保留）**：两段的有效性掩膜在取 `max()` 之前先判 `size()`，集合为空时直接用 `ee.Image(0)` 顶替。原因是 `ImageCollection.max()` 在空集合上不抛错、返回一张**零波段**影像，紧跟的 `.unmask(0)` 会因两侧波段数不等而报 `Image.unmask: If one image has no bands, the other must also have no bands. Got 0 and 1`。尾段为空恰恰是「截断无损」的最理想情形（`n_tail_excl = 0`、`tailExclShare = 0`，结论应为「可以截」），若不判空，反而在最理想的情况崩掉。
+
+当前 `Wuhan_2024_0621` 就是这种情形：7 天窗内 L2A 只有 `06-27 11:09` 一景，落在头段（`[06-22 07:00, 06-28 03:00)` 北京时），尾段 `[06-28 03:00, 06-29 07:00)` 一景都没有。`Wuhan_2020_0628` 的尾段则有 `07-06 11:19`（L2A×4）落在 `[07-05 06:00, 07-06 13:00)` 内，不会触发。
 
 ### 8.7 DEM / 坡度 / 永久水体
 
@@ -1233,3 +1239,151 @@ Map 面板左上角挂一个「显示事件」下拉框，切换时按所选时�
 - 十场后窗（北京时，均自事件结束时刻起算；S1 5 天、S2 7 天）：2019_0620 S1 06-21 07:00~06-26 07:00 / S2 ~06-28 07:00；2020_0628 S1 06-29 13:00~07-04 13:00 / S2 ~07-06 13:00；2020_0705 S1 07-06 06:00~07-11 06:00 / S2 ~07-13 06:00；2021_0823 S1 08-24 08:00~08-29 08:00 / S2 ~08-31 08:00；2023_0618 S1 06-19 06:00~06-24 06:00 / S2 ~06-26 06:00；2023_0719 S1 07-20 07:00~07-25 07:00 / S2 ~07-27 07:00；2024_0621 S1 06-22 07:00~06-27 07:00 / S2 ~06-29 07:00；2024_0628 S1 06-28 12:00~07-03 12:00 / S2 ~07-05 12:00；2025_0522 S1 05-22 16:00~05-27 16:00 / S2 ~05-29 16:00；2025_0607 S1 06-09 00:00~06-14 00:00 / S2 ~06-16 00:00；
 - 越界自检固定输出 2 处（即上表），与预期一致。
 - **未在 GEE 实跑**；10 场的实际景数、`s2_cover_valid_frac`、`s2_qc_flag` 分布、面积均未产出，新增三场能否跑出可用标签需上线后核对。
+
+### 【改动75】尾段诊断加空集合守卫，修复 `Got 0 and 1` 报错
+
+**改动前后**：
+
+| 位置 | 改动前 | 改动后 |
+|---|---|---|
+| `buildEvent` 4.5b 的 `tailHeadValid` / `tailValid` | 直接 `map(s2ValidBand).select('S2_Valid').max().unmask(0).gt(0)` | 先判 `size().getInfo() > 0`，为空时用 `ee.Image(0).rename('S2_Valid').gt(0)` 顶替 |
+
+**报错现象**：运行到 4.5b 时抛
+
+```
+Line 826: Image.unmask: If one image has no bands, the other must also have no bands. Got 0 and 1.
+```
+
+**根因**：`ImageCollection.max()`（以及 `median()` / `mean()`）在空集合上不报错，静默返回一张**零波段**影像；随后的 `.unmask(0)` 要求两侧波段数一致，左侧 0 波段、右侧常量 `0` 是 1 波段，于是断言失败。错误因此被推迟到 `unmask` 才暴露，指向的行号也是 `ee.Image.cat` 那一行，而不是真正产生空集合的两行。
+
+**触发条件**：本场 S2 后窗伸进后一场暴雨（`s2WindowOverlapHits(ev)` 非空）**且**被切出来的尾段区间 `[后一场起点, 本窗终点)` 内一景都没有。当前 10 场里唯一满足的是 `Wuhan_2024_0621`——7 天窗内 L2A 仅 `06-27 11:09` 一景，全部落在头段；尾段只有 1.2 天，而 S2 重访约 5 天，必然为空。`Wuhan_2020_0628` 虽然也命中越界自检，但尾段有 `07-06 11:19`（L2A×4），不会报错。
+
+**为什么不是数据缺失**：窗口内确实有影像（汇编 2.3 节 `#16` 也记着 L2A `06-27 11:09×1`），缺的是「被后一场占用的最后一小段」。空尾段本身是决策诊断希望看到的结论（截断不会损失光学证据），属于正常输入，不是异常。
+
+**为什么用 `ee.Image(0)` 而不是跳过整段诊断**：置零后 `n_tail = 0`、`n_tail_excl = 0`、`tailExclShare = 0`，打印自然落到「结论：可以截」，语义正好正确；跳过则连「本场尾段无景」这个信息也一并丢掉。
+
+**代价**：每场多两次 `size().getInfo()` 同步请求，且只在命中越界自检的 2 场里执行，影响可忽略。
+
+**同类缺口的处置**：`buildEvent` 4.5 的 `s2Valid = s2IdxCol.select('S2_Valid').max().unmask(0).gt(0)` 也有同样风险——S2 整窗全空时 4.3 节只 `print` 警告、不 `return`，仍会走到该行撞同一个断言。已在【改动76】中一并加上守卫，见 8.5 节「空集合守卫」。
+
+**连带改动清单**：
+- 代码：`code/pseudo_labels2.js` 4.5b 两处 `max()` 加 `size()` 守卫并各补 4 行注释说明成因；文件 1536 → 1542 行，仍全 CRLF。
+- 文档：本节（8.6）新增「空集合守卫」段；本改动记录。
+
+**验证**：`node --check` 通过；`grep -c $'\r'` = `wc -l` = 1542（全 CRLF）。**未在 GEE 实跑**，`Wuhan_2024_0621` 是否顺利走完并打印「结论：可以截」待回归确认。
+
+### 【改动76】4.5 光学合成的空集合守卫
+
+【改动75】修的是 4.5b 尾段诊断里的两处 `max().unmask(0)`；同一类缺口在 4.5 节的光学合成里还有一处，本轮一并补上。
+
+| 位置 | 改动前 | 改动后 |
+|---|---|---|
+| `s2Idx` | `((S2_INDEX_STAT === 'median') ? s2IdxCol.median() : s2IdxCol.max()).clip(roi)` | 先判 `s2Any`，为假时用 `ee.Image(0)` 占位 |
+| `s2Valid` | `s2IdxCol.select('S2_Valid').max().unmask(0).gt(0).rename('S2_Valid')` | 同上，为假时 `ee.Image(0).rename('S2_Valid').gt(0)` |
+| `ndvi` | `s2IdxCol.select('NDVI').median().clip(roi).rename('NDVI')` | 同上，为假时 `ee.Image(0).rename('NDVI')` |
+| `mndwi` | `s2Idx.select('MNDWI').rename('MNDWI')` | 同上，为假时 `ee.Image(0).rename('MNDWI')` |
+
+**`s2Any`** 的取值跟着选定的数据源走：`ev.s2Source` 强制 `L1C` → `avail.s2_l1c_count > 0`；强制 `L2A` → `avail.s2_sr_count > 0`；自动选择 → 两者取或。这一条很关键——若强制指定了 `L1C` 而本窗只有 L2A 景，`s2Col` 就是空集合，但「有 L2A」会让宽松判据误以为有数据、照样去取 `max()`。`s2TrueColor` 用的是同一个 `s2Any`。
+
+**为什么整段都要守，而不是只守 `s2Valid`**：`s2Idx` 由 `s2IdxCol.max()`（或 `median()`）得到，空集合时是零波段影像，`mndwi = s2Idx.select('MNDWI')` 会先在 `select` 上失败；`ndvi` 走的是另一条 `median()`，同样为零波段。三者一荣俱荣，只守一处没有意义。
+
+**为什么占位值全 0 是安全的**：`s2Valid` 全 0 时，`opticalFlood` / `opticalFloodVeg` 都被 `.and(s2Valid)` 压成假，`mndwiW = mndwi.updateMask(s2Valid)` 整幅无值 → `highNonFloodOptical` 为假，`mediumConfidenceFlood` / `mediumConfidenceNonFlood` 走 `s2Valid` 为假的分支。占位值本身不参与任何判定，只用于让影像对象具备正确的波段结构。
+
+**触发条件**：`avail.s2_sr_count === 0 && avail.s2_l1c_count === 0`，即整窗一景 S2 都没有。当前 10 场窗内都有 S2 景，属潜伏路径；4.3 节对这种情况只 `print` 警告、不跳过事件，所以守卫必须留在 4.5 内。
+
+**连带改动清单**：
+- 代码：`code/pseudo_labels2.js` 4.5 节新增一个 `s2Any` 布尔量与四段条件表达式（`s2Idx` / `s2Valid` / `ndvi` / `mndwi`），并把 `s2TrueColor` 原来那条独立判据也并到 `s2Any`；各配 2~4 行注释；文件 1542 → 1560 行，仍全 CRLF。
+- 文档：8.5 节新增「空集合守卫（必须保留）」段；【改动75】的「已知未修」改为指向本节。
+
+**验证**：`node --check` 通过；`grep -c $'\r'` = `wc -l` = 1560（全 CRLF）。**未在 GEE 实跑**，正常 10 场结果应与改动前逐像元一致（`s2Any` 恒为真时不进入占位分支）。
+
+### 【改动77】新建 `code/preprocess2.js`：SAR + 光学特征统一重采样到 30 m 并导出为 GEE 资产
+
+本版不再做标签/抽样，只把每场的特征层落成可复用的影像资产，供后续建图与训练直接 `ee.Image('projects/...')` 引用。
+
+| 项 | 内容 |
+|---|---|
+| 新文件 | `code/preprocess2.js`（由 `code/pseudo_labels2.js` 整份复制改造，1560 → 1566 行，全 CRLF） |
+| 统一格网 | `PRE_CRS = 'EPSG:32650'`（UTM 50N）、`PRE_SCALE = 30` |
+| 输出波段 | 15 个：`VV, VH, VV_pre, VH_pre, VV_diff, VH_diff, VV_post_c, VH_post_c, VV_ratio, NDVI, MNDWI, DEM, slope, S2_Valid, s1Valid` |
+| 资产路径 | `projects/studied-glow-475306-v5/assets/wuhan_features/<事件名>_p24_s5s7` |
+| 导出方式 | `Export.image.toAsset`（全文件唯一一处影像导出），`scale: PRE_SCALE`、`crs: PRE_CRS`、`maxPixels: 1e13` |
+
+**为什么按「一个事件一份多波段影像」而不是「一个特征一份影像」**：`ee.Classifier.train()` 的输入是 `(features, class)`，features 必须是一张多波段影像；按特征拆成 14 张资产每次训练都要手工 `cat` 回去，且波段对齐/投影对齐全靠调用方保证。合成层（`s1_pre`/`s1_post`/`s2TrueColor` 等）是显示用的，不进资产。
+
+**为什么必须显式 `reproject` 而不是只在 `Export` 里写 `scale`**：资产落盘时的重采样与 `Export` 参数的交互不在本地可控范围内，而下游抽样、出图若各自重采样会产生亚像元错位，同一个「样本点」在两张图上对应不同地物。统一在服务端先 `reproject` 一次，后续所有引用都继承同一格网。
+
+**重采样算子分两类**（4.11b）：
+
+| 类 | 波段 | 算子 | 理由 |
+|---|---|---|---|
+| 连续量 | `VV, VH, VV_pre, VH_pre, VV_diff, VH_diff, VV_post_c, VH_post_c, VV_ratio, NDVI, MNDWI, DEM, slope`（13 个） | `resample('bilinear')` | 后向散射与指数是连续物理量，最近邻会在 10 → 30 m 时引入块状伪影 |
+| 离散量 | `S2_Valid`、`s1Valid`（2 个） | `resample('nearest')` | 0/1 有效性带用双线性会在边界插出 0.37 这类无意义值，`>0` 判据随之中毒 |
+
+**本栈保留原始掩膜，不加 `unmask(0)`**——这是与 `featureStack`（4.11，每波段 `.unmask(0)`）的关键区别。原 `featureStack` 把无观测抹成 0，导致 `NDVI = 0` 分不清「真的观测到 0」与「根本没有光学观测」；A10 样本表里 69.4% 的样本 `NDVI`/`MNDWI` 恒为 0 就是这条口径的直接后果（`S2_Valid = 0` 的 23,019 条全部为 0）。资产里改用原始掩膜，下游可以自行决定填充策略，而非被迫继承一个假的 0。
+
+**为什么把 `VV_pre / VH_pre / VV_post_c / VH_post_c` 一并存进去**：阈值判定（4.7 的 `sarFlood`）用的是这四层，而 `featureStack` 只有 `VV/VH/VV_diff/VH_diff`，靠差值反推。若只存 `featureStack`，改阈值后无法在这份资产上复算标签，等于把「预处理产物」和「阈值口径」绑死。四层一并落盘后，资产与阈值解耦。
+
+**资产 ID 带窗口参数 `p24_s5s7`**：改 `PRE_WINDOW_DAYS` / `S1_POST_PAD_DAYS` / `S2_POST_PAD_DAYS` 后产生的是新资产、不覆盖旧的，跨口径不会互相污染。影像属性同时写入 `event_id / storm_start_bj / storm_end_bj / pre_window_days / s1_post_days / s2_post_days / debias_mode / pre_crs / pre_scale`，从资产本身即可追溯到口径。
+
+**未存的两个量**：`vv_offset_db` / `vh_offset_db`（逐场去偏偏移）不写进属性——服务端数值不便落成静态元数据；`VV_post_c` / `VH_post_c` 已是扣完偏移的成品，可直接对齐标签。
+
+**体量估算**：30 m 下研究区约 953 万像元/场，15 波段约 570 MB/场（float32），10 场约 5.7 GB 未压缩。若配额吃紧，优先砍 `DEM`/`slope`（可从 `USGS/SRTMGL1_003` 随时重取）。
+
+**代码位置**：`code/preprocess2.js:132-145`（`PRE_CRS`/`PRE_SCALE`/`PREPROCESS_BANDS`）、`:1101-1148`（4.11b `preCont`/`preDisc`/`preprocessStack`）、`:1524-1556`（第 7 节导出）。
+
+---
+
+### 【改动78】`code/preprocess2.js` 移除训练样本抽样与样本表导出
+
+【改动77】只预处理的定位要求把抽样链整段拿掉。选择**删除**而非注释，理由是本文件是独立副本（`pseudo_labels2.js` 原样保留、随时可回切），注释掉的死代码只会让「这文件到底导不导出样本」这件事重新变得含糊；且被删的 34 行里含 3 处 `getInfo()` 阻塞调用，留着即使不执行也会让读者误判成本。
+
+| 删除项 | 原位置（`pseudo_labels2.js`） | 处理 |
+|---|---|---|
+| `sampleImage`（`featureStack` + `label` + `conf`） | `:1069-1073` | 删除，位置换成 4.11b 预处理栈 |
+| 4.13 抽样段（`nFloodC` / `nNonFloodC` / `stratifiedSample` / else 提示） | `:1099-1120` | 删除，保留 5 行「已停用」注释说明历史 |
+| 样本属性 map + `samples.size().getInfo()` | `:1122-1134` | 删除 |
+| 样本数 print | `:1139-1141` | 三行 print 去掉样本数 |
+| `allSamples` 合并 | `:1411-1421` | 改为纯注释，不再合并 |
+| `EXPORT_ALL` / `EXPORT_PER_EVENT` 两个 `Export.table.toDrive` | `:1529-1544` | 删除 |
+| `summary.sample_count` / `status` 的抽样判定 | `:1198-1199` | `sample_count = null`、`status = 'OK'`（未跳过即已产出资产） |
+
+**保留的部分**（有意为之）：
+
+- `label` / `confFlood` / `confNonFlood`（4.10）整段保留。它们没有 `getInfo()`，GEE 的惰性求值下不导出就不产生算力成本；而 4.12 的 `counts`、4.14 的汇总行、4.15 的 S2 质控都依赖它们。
+- `counts` 那一次 `reduceRegion`（4.12）保留，汇总 CSV 的 41 列由它撑起来。
+- `SAMPLE_SCALE = 100` 保留且**仍在用**（计数、面积、去偏中值、稳定区中值的统计尺度）。
+- `SAMPLE_POINT_SCALE` / `POINTS_PER_CLASS` / `SAMPLE_SEED` 保留定义并标注「本版未使用」，只为让运行参数块与 `pseudo_labels2.js` 逐行可比。
+
+**汇总表仍导出**（`Wuhan_2016_2025_Flood_Preprocess_Summary`，`SUMMARY_SELECTORS` 41 列不变）：每场一行，记录窗口、S1/S2 景数、像元计数、面积、QC 标记、`n_flood_at_m35/m45` 与 `flood_sens_ratio`。它的作用是资产产出来后的**核对凭证**——资产里的 `VV_diff` 分布是否正常、面积是否与既有 A10 表同量级，靠这张表对。
+
+**`Map` 面板同步调整**：去掉 `out.samples` 那层，新增两个默认关闭的校验图层 `VV_diff（30m 重采样）` 与 `S2_Valid（30m 重采样）`（`:1476-1480`），用于肉眼确认重采样后取值正常（无块状伪影、0/1 带不带小数）。
+
+**验证**：`node --check code/preprocess2.js` 通过；`wc -l` = `grep -c $'\r'` = 1566（全 CRLF）；残留检查 `allSamples` / `nSamples` / `.samples` / `EXPORT_ALL` / `EXPORT_PER_EVENT` 计数均为 0，`sampleImage` / `stratifiedSample` 仅出现在注释里。用 `difflib` 逐行比对 `code/pseudo_labels2.js`：**原样保留 1401/1561 行 = 89.75%**，改动集中在 17 个差异块。**未在 GEE 实跑**——`Export.image.toAsset` 的配额、单场导出耗时、`wuhan_features` 目录的写权限均待首次运行确认。
+
+### 【改动79】`code/preprocess2.js` 固化 30 m 尺度的依据说明
+
+【改动77】把输出尺度定为 `PRE_SCALE = 30`。本改动只补注释与依据，**逻辑零改动**（`PRE_SCALE` 仍为 30，`PREPROCESS_BANDS` 内容不变）。
+
+**为什么不是文献更常见的 10 m**：
+
+1. **与已交付样本同尺度**。`code/pseudo_labels2.js:32` 的 `SAMPLE_POINT_SCALE = 30`，A10 的 33,149 个样本点即在 30 m 网格上抽取。资产取 30 m 时样本坐标与资产像元一一对应；取 10 m 则每个样本点只覆盖 1/9 个像元，样本表里的 `VV_diff` 与资产上的取值不再同源，等于作废已交付的样本表。
+2. **10 m 的计算量不可行（已实测）**。单场 8,581 万像元 × 15 波段 ≈ 5.1 GB，10 场约 51 GB；`stratifiedSample` 在 10 m 上超时或 OOM。30 m 下单场 953 万像元、约 570 MB，已验证跑通（A10 即由此产出）。
+3. **地物尺度匹配**。武汉内涝淹没斑块以 10² m 至 km 量级为主，30 m（900 m²/像元）不构成系统性漏检。**明确的局限**：10–20 m 宽的道路积水、城中村窄巷积水在 30 m 下被平滑，会低报，需在论文中列为局限而非回避。
+
+**近五年文献口径对照**（SAR + 光学联合 flood mapping）：
+
+| 做法 | 典型来源 | 分辨率 |
+|---|---|---|
+| S1+S2 联合，主流 | Miyun 2025 北京暴雨（*Front. Earth Sci.* 14:1805240） | 10 m（S2 的 20 m 波段上采样到 10 m；SRTM 30 m 仅作地形变量） |
+| 基准数据集 | Sen1Floods11、Kuro Siwo、UrbanSARFloods | 10 m |
+| 降采样控体量 | MMFlood、ETCI2021 | 20 m |
+| DEM / 洪涝敏感性制图 | 各类敏感性研究 | 30 m |
+
+即：30 m 在**淹没范围提取**里属少数派，正文不宜写成「按惯例取 30 m」，而应按「观测层用原始分辨率（S1 10 m、S2 10/20 m）计算后向散射差与水指数；建模与分析尺度取 30 m，与抽样尺度一致；面积统计取 100 m 网格」来表述，并把 10–20 m 地物的低估明确列为局限。
+
+**可引用的先例**：MMFlood 与 ETCI2021 即把 10 m 的 Sentinel-1 降采样到 20 m，说明「为控计算成本而降采样」本身是被接受的做法；30 m 与之同族，只需在正文交代降采样的代价。
+
+**代码改动**：`code/preprocess2.js:120-133`（`// ---- 预处理影像` 注释块）补入尺度依据与文献对照，并修正【改动76】遗留的措辞——离散量不再显式传 `nearest`，改由 `reproject` 按默认最近邻取值。
+
+**验证**：`node --check code/preprocess2.js` 通过；行数 1434 → 1446（76185 → 77353 字节），行尾仍全 CRLF；`PRE_SCALE` 取值与 `PREPROCESS_BANDS` 15 波段列表均未改动。
